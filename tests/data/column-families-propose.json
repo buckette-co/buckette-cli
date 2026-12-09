@@ -1,0 +1,400 @@
+{
+  "about": [
+    "The propose cases of buckette's column-family corpus: {index, scopeRoot?, values?} -> {\"proposals\": ...}. The index is buckette-core's GET /buckets/tree-index answer. buckette's control-plane and Console are held to the same cases."
+  ],
+  "cases": [
+    {
+      "expect": {
+        "proposals": {
+          "columns": [
+            {
+              "bucket": null,
+              "children": 1,
+              "depth": null,
+              "label": "/",
+              "preselected": true
+            },
+            {
+              "bucket": "00000000-0000-4000-8000-0000000000a0",
+              "children": 2,
+              "depth": 0,
+              "label": "/a",
+              "preselected": true
+            },
+            {
+              "bucket": "00000000-0000-4000-8000-0000000000a1",
+              "children": 2,
+              "depth": 1,
+              "label": "/a/aa",
+              "preselected": true
+            },
+            {
+              "bucket": "00000000-0000-4000-8000-0000000000a2",
+              "children": 2,
+              "depth": 1,
+              "label": "/a/ab",
+              "preselected": true
+            }
+          ],
+          "leaves": [
+            {
+              "bucket": "00000000-0000-4000-8000-0000000000a3",
+              "children": 0,
+              "depth": 2,
+              "label": "/a/aa/aaa",
+              "preselected": false
+            },
+            {
+              "bucket": "00000000-0000-4000-8000-0000000000a4",
+              "children": 0,
+              "depth": 2,
+              "label": "/a/aa/aab",
+              "preselected": false
+            },
+            {
+              "bucket": "00000000-0000-4000-8000-0000000000a5",
+              "children": 0,
+              "depth": 2,
+              "label": "/a/ab/aba",
+              "preselected": false
+            },
+            {
+              "bucket": "00000000-0000-4000-8000-0000000000a6",
+              "children": 0,
+              "depth": 2,
+              "label": "/a/ab/abb",
+              "preselected": false
+            }
+          ],
+          "truncated": false
+        }
+      },
+      "input": {
+        "index": {
+          "tiBalances": false,
+          "tiBuckets": [
+            {
+              "tieAncestors": [],
+              "tieDepth": 0,
+              "tieId": "00000000-0000-4000-8000-0000000000a0",
+              "tieLabels": [],
+              "tieMetadata": {
+                "buckette/bucket-title": "a"
+              },
+              "tieParentId": null,
+              "tieResources": null,
+              "tieTitle": "a"
+            },
+            {
+              "tieAncestors": [
+                "00000000-0000-4000-8000-0000000000a0"
+              ],
+              "tieDepth": 1,
+              "tieId": "00000000-0000-4000-8000-0000000000a1",
+              "tieLabels": [],
+              "tieMetadata": {
+                "buckette/bucket-title": "aa"
+              },
+              "tieParentId": "00000000-0000-4000-8000-0000000000a0",
+              "tieResources": null,
+              "tieTitle": "aa"
+            },
+            {
+              "tieAncestors": [
+                "00000000-0000-4000-8000-0000000000a0"
+              ],
+              "tieDepth": 1,
+              "tieId": "00000000-0000-4000-8000-0000000000a2",
+              "tieLabels": [],
+              "tieMetadata": {
+                "buckette/bucket-title": "ab"
+              },
+              "tieParentId": "00000000-0000-4000-8000-0000000000a0",
+              "tieResources": null,
+              "tieTitle": "ab"
+            },
+            {
+              "tieAncestors": [
+                "00000000-0000-4000-8000-0000000000a0",
+                "00000000-0000-4000-8000-0000000000a1"
+              ],
+              "tieDepth": 2,
+              "tieId": "00000000-0000-4000-8000-0000000000a3",
+              "tieLabels": [],
+              "tieMetadata": {
+                "buckette/bucket-title": "aaa",
+                "model": "claude-opus"
+              },
+              "tieParentId": "00000000-0000-4000-8000-0000000000a1",
+              "tieResources": null,
+              "tieTitle": "aaa"
+            },
+            {
+              "tieAncestors": [
+                "00000000-0000-4000-8000-0000000000a0",
+                "00000000-0000-4000-8000-0000000000a1"
+              ],
+              "tieDepth": 2,
+              "tieId": "00000000-0000-4000-8000-0000000000a4",
+              "tieLabels": [],
+              "tieMetadata": {
+                "buckette/bucket-title": "aab",
+                "model": "claude-opus"
+              },
+              "tieParentId": "00000000-0000-4000-8000-0000000000a1",
+              "tieResources": null,
+              "tieTitle": "aab"
+            },
+            {
+              "tieAncestors": [
+                "00000000-0000-4000-8000-0000000000a0",
+                "00000000-0000-4000-8000-0000000000a2"
+              ],
+              "tieDepth": 2,
+              "tieId": "00000000-0000-4000-8000-0000000000a5",
+              "tieLabels": [],
+              "tieMetadata": {
+                "buckette/bucket-title": "aba",
+                "model": "claude-sonnet"
+              },
+              "tieParentId": "00000000-0000-4000-8000-0000000000a2",
+              "tieResources": null,
+              "tieTitle": "aba"
+            },
+            {
+              "tieAncestors": [
+                "00000000-0000-4000-8000-0000000000a0",
+                "00000000-0000-4000-8000-0000000000a2"
+              ],
+              "tieDepth": 2,
+              "tieId": "00000000-0000-4000-8000-0000000000a6",
+              "tieLabels": [],
+              "tieMetadata": {
+                "buckette/bucket-title": "abb"
+              },
+              "tieParentId": "00000000-0000-4000-8000-0000000000a2",
+              "tieResources": null,
+              "tieTitle": "abb"
+            }
+          ],
+          "tiLimit": 5000,
+          "tiScopeRoot": null,
+          "tiTruncated": false
+        },
+        "values": {
+          "00000000-0000-4000-8000-0000000000a1": 150000,
+          "00000000-0000-4000-8000-0000000000a2": 50000
+        }
+      },
+      "kind": "propose",
+      "name": "proposals for the /a/aa/aaa tree",
+      "why": "Section 9: the internal nodes /a, /a/aa and /a/ab, all preselected with /; the bigger subtree first at depth 1; the four leaves under more."
+    },
+    {
+      "expect": {
+        "proposals": {
+          "columns": [
+            {
+              "bucket": null,
+              "children": 1,
+              "depth": null,
+              "label": "/",
+              "preselected": true
+            },
+            {
+              "bucket": "00000000-0000-4000-8000-000000000300",
+              "children": 2,
+              "depth": 0,
+              "label": "/00000000",
+              "preselected": true
+            },
+            {
+              "bucket": "00000000-0000-4000-8000-000000000302",
+              "children": 1,
+              "depth": 1,
+              "label": "/00000000/x#2",
+              "preselected": true
+            }
+          ],
+          "leaves": [
+            {
+              "bucket": "00000000-0000-4000-8000-000000000301",
+              "children": 0,
+              "depth": 1,
+              "label": "/00000000/x",
+              "preselected": false
+            },
+            {
+              "bucket": "00000000-0000-4000-8000-000000000303",
+              "children": 0,
+              "depth": 2,
+              "label": "/00000000/x#2/y",
+              "preselected": false
+            }
+          ],
+          "truncated": false
+        }
+      },
+      "input": {
+        "index": {
+          "tiBalances": false,
+          "tiBuckets": [
+            {
+              "tieAncestors": [],
+              "tieDepth": 0,
+              "tieId": "00000000-0000-4000-8000-000000000300",
+              "tieLabels": [],
+              "tieMetadata": {},
+              "tieParentId": null,
+              "tieResources": null,
+              "tieTitle": null
+            },
+            {
+              "tieAncestors": [
+                "00000000-0000-4000-8000-000000000300"
+              ],
+              "tieDepth": 1,
+              "tieId": "00000000-0000-4000-8000-000000000301",
+              "tieLabels": [],
+              "tieMetadata": {
+                "buckette/bucket-title": "x"
+              },
+              "tieParentId": "00000000-0000-4000-8000-000000000300",
+              "tieResources": null,
+              "tieTitle": "x"
+            },
+            {
+              "tieAncestors": [
+                "00000000-0000-4000-8000-000000000300"
+              ],
+              "tieDepth": 1,
+              "tieId": "00000000-0000-4000-8000-000000000302",
+              "tieLabels": [],
+              "tieMetadata": {
+                "buckette/bucket-title": "x"
+              },
+              "tieParentId": "00000000-0000-4000-8000-000000000300",
+              "tieResources": null,
+              "tieTitle": "x"
+            },
+            {
+              "tieAncestors": [
+                "00000000-0000-4000-8000-000000000300",
+                "00000000-0000-4000-8000-000000000302"
+              ],
+              "tieDepth": 2,
+              "tieId": "00000000-0000-4000-8000-000000000303",
+              "tieLabels": [],
+              "tieMetadata": {
+                "buckette/bucket-title": "y"
+              },
+              "tieParentId": "00000000-0000-4000-8000-000000000302",
+              "tieResources": null,
+              "tieTitle": "y"
+            }
+          ],
+          "tiLimit": 5000,
+          "tiScopeRoot": null,
+          "tiTruncated": false
+        }
+      },
+      "kind": "propose",
+      "name": "untitled buckets and repeated titles",
+      "why": "An untitled bucket's segment is the first eight characters of its id; the second sibling titled x is x#2, and its child's path says so."
+    },
+    {
+      "expect": {
+        "proposals": {
+          "columns": [
+            {
+              "bucket": null,
+              "children": 1,
+              "depth": null,
+              "label": "/",
+              "preselected": true
+            },
+            {
+              "bucket": "00000000-0000-4000-8000-0000000000a1",
+              "children": 2,
+              "depth": 1,
+              "label": "/aa",
+              "preselected": true
+            }
+          ],
+          "leaves": [
+            {
+              "bucket": "00000000-0000-4000-8000-0000000000a3",
+              "children": 0,
+              "depth": 2,
+              "label": "/aa/aaa",
+              "preselected": false
+            },
+            {
+              "bucket": "00000000-0000-4000-8000-0000000000a4",
+              "children": 0,
+              "depth": 2,
+              "label": "/aa/aab",
+              "preselected": false
+            }
+          ],
+          "truncated": false
+        }
+      },
+      "input": {
+        "index": {
+          "tiBalances": false,
+          "tiBuckets": [
+            {
+              "tieAncestors": [],
+              "tieDepth": 1,
+              "tieId": "00000000-0000-4000-8000-0000000000a1",
+              "tieLabels": [],
+              "tieMetadata": {
+                "buckette/bucket-title": "aa"
+              },
+              "tieParentId": "00000000-0000-4000-8000-0000000000a0",
+              "tieResources": null,
+              "tieTitle": "aa"
+            },
+            {
+              "tieAncestors": [
+                "00000000-0000-4000-8000-0000000000a1"
+              ],
+              "tieDepth": 2,
+              "tieId": "00000000-0000-4000-8000-0000000000a3",
+              "tieLabels": [],
+              "tieMetadata": {
+                "buckette/bucket-title": "aaa",
+                "model": "claude-opus"
+              },
+              "tieParentId": "00000000-0000-4000-8000-0000000000a1",
+              "tieResources": null,
+              "tieTitle": "aaa"
+            },
+            {
+              "tieAncestors": [
+                "00000000-0000-4000-8000-0000000000a1"
+              ],
+              "tieDepth": 2,
+              "tieId": "00000000-0000-4000-8000-0000000000a4",
+              "tieLabels": [],
+              "tieMetadata": {
+                "buckette/bucket-title": "aab",
+                "model": "claude-opus"
+              },
+              "tieParentId": "00000000-0000-4000-8000-0000000000a1",
+              "tieResources": null,
+              "tieTitle": "aab"
+            }
+          ],
+          "tiLimit": 5000,
+          "tiScopeRoot": null,
+          "tiTruncated": false
+        }
+      },
+      "kind": "propose",
+      "name": "proposals for a key limited to a subtree",
+      "why": "Depth is ranked from the shallowest entry: aa is the top here even though its tieDepth is 1."
+    }
+  ]
+}

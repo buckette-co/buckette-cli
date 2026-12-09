@@ -1,0 +1,39 @@
+[package]
+name = "buckette-cli"
+version = "0.1.0"
+edition = "2021"
+description = "Command-line client and MCP server for buckette-core, the bucket-based resource budgeting API"
+homepage = "https://buckette.co"
+license = "Apache-2.0"
+readme = "README.md"
+# TODO(owner): the public repository's URL, once it exists, e.g.
+# repository = "https://github.com/<org>/buckette-cli"
+keywords = ["buckette", "budget", "quota", "rate-limit", "mcp"]
+categories = ["command-line-utilities"]
+
+[[bin]]
+name = "buckette-cli"
+path = "src/main.rs"
+
+# The pre-rename command name, built from the same source so that anything
+# invoking `budgetz-cli` by name keeps working (rebrand:keep): agents-exe configs, loadtest's `cli_path`,
+# shell history. Under this name `describe` still reports the
+# old `budgetz` slug -- see `describe::slug_for`.
+[[bin]]
+name = "budgetz-cli" # rebrand:keep
+path = "src/main.rs"
+
+[dependencies]
+ureq = { version = "2", default-features = false, features = ["tls", "json"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
+base64 = "0.22"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[profile.release]
+opt-level = "z"
+lto = true
+strip = true

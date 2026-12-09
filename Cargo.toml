@@ -6,8 +6,7 @@ description = "Command-line client and MCP server for buckette-core, the bucket-
 homepage = "https://buckette.co"
 license = "Apache-2.0"
 readme = "README.md"
-# TODO(owner): the public repository's URL, once it exists, e.g.
-# repository = "https://github.com/<org>/buckette-cli"
+repository = "https://github.com/buckette-co/buckette-cli"
 keywords = ["buckette", "budget", "quota", "rate-limit", "mcp"]
 categories = ["command-line-utilities"]
 

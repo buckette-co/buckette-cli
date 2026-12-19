@@ -1,0 +1,17 @@
+# Steps dist adds to every build job of the release workflow, before the
+# build (dist-workspace.toml's github-build-setup). On the Linux jobs they
+# check that the committed THIRD-PARTY-LICENSES is what cargo-about makes of
+# Cargo.lock with about.toml and about.hbs, and that every dependency's
+# licence is one about.toml accepts. A failure fails the build job, and with
+# it the release: nothing is published. The file is the same for every
+# target (about.toml lists them all), so checking it once per Linux job is
+# enough.
+- name: Check THIRD-PARTY-LICENSES
+  if: runner.os == 'Linux'
+  run: |
+    cargo install cargo-about --locked --features cli --version 0.9.3
+    cargo about generate --locked about.hbs -o "$RUNNER_TEMP/THIRD-PARTY-LICENSES"
+    if ! diff -u THIRD-PARTY-LICENSES "$RUNNER_TEMP/THIRD-PARTY-LICENSES"; then
+      echo "::error::THIRD-PARTY-LICENSES is stale: run 'cargo about generate --locked about.hbs -o THIRD-PARTY-LICENSES' and commit it"
+      exit 1
+    fi

@@ -15,6 +15,28 @@ One binary, three ways to use it:
 It talks to a buckette-core instance over HTTPS: the hosted service, or one
 you run yourself.
 
+## Installing
+
+Each release on the [releases page](https://github.com/buckette-co/buckette-cli/releases)
+has prebuilt binaries for Linux (x86_64 and aarch64, static, any
+distribution), macOS (x86_64 and Apple silicon) and Windows (x86_64), each
+archive with a `.sha256` checksum, and an installer script for each family:
+
+```sh
+# Linux and macOS
+curl --proto '=https' --tlsv1.2 -LsSf https://github.com/buckette-co/buckette-cli/releases/latest/download/buckette-cli-installer.sh | sh
+```
+
+```powershell
+# Windows
+powershell -ExecutionPolicy Bypass -c "irm https://github.com/buckette-co/buckette-cli/releases/latest/download/buckette-cli-installer.ps1 | iex"
+```
+
+The installers put the binaries in `~/.cargo/bin` (`$CARGO_HOME/bin`). Or
+download the archive for your platform, check it against its `.sha256`, and
+put `buckette-cli` on your `PATH`. Each archive carries `LICENSE`, `NOTICE`
+and `THIRD-PARTY-LICENSES`, the licences of the crates the binary includes.
+
 ## Building
 
 You need a Rust toolchain (stable, edition 2021) and `cargo`.
@@ -27,6 +49,18 @@ cargo build --release
 `cargo install --path .` puts `buckette-cli` in `~/.cargo/bin`. The build
 also produces `budgetz-cli`, the same program under the product's former
 name, so that older configurations that call it by that name keep working.
+
+Releases are built by [dist](https://github.com/axodotdev/cargo-dist) from
+`dist-workspace.toml`: pushing a tag `v<version>`, equal to `Cargo.toml`'s
+version, runs `.github/workflows/release.yml`, which builds every target and
+publishes the GitHub release. After a change to `dist-workspace.toml`, run
+`dist generate` and commit the workflow it writes. After a change to
+`Cargo.lock`, regenerate the licence file and commit it (the release refuses
+a stale one):
+
+```sh
+cargo about generate --locked about.hbs -o THIRD-PARTY-LICENSES
+```
 
 Run the tests with `cargo test`. They need no network and no running
 buckette-core: the ones that make HTTP calls start a fake server on
@@ -127,9 +161,9 @@ An API key is never read from the environment and never printed.
   `GET <host>/help/<topic>`, `GET <host>/openapi.json`, and
   `GET <host>/docs/llm.md`, a guide written for an LLM or an integrator.
 
-## Contributing
+## Licence
 
-This repository is where buckette-cli is developed. Issues and pull
+Apache License 2.0: see [LICENSE](LICENSE) and [NOTICE](NOTICE).
 requests are welcome here; run `cargo test` before opening one.
 
 ## Licence

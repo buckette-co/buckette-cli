@@ -1,0 +1,41 @@
+# cargo-about configuration: the licences buckette-cli's dependencies may be
+# under, for THIRD-PARTY-LICENSES, which every release archive carries. A
+# dependency under any other licence fails the generation, and so the
+# release: that is the point: a new licence is a decision, not a default.
+#
+# After a change to Cargo.lock, regenerate the file and commit it:
+#   cargo about generate --locked about.hbs -o THIRD-PARTY-LICENSES
+# The release's Linux build jobs (.github/build-setup.yml) refuse to
+# release when the committed file differs from a fresh one.
+accepted = [
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "MIT",
+    "BSD-1-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Unicode-3.0",
+    "Unlicense",
+    "CDLA-Permissive-2.0",
+]
+# Only what the release targets link.
+targets = [
+    "x86_64-unknown-linux-musl",
+    "aarch64-unknown-linux-musl",
+    "x86_64-apple-darwin",
+    "aarch64-apple-darwin",
+    "x86_64-pc-windows-msvc",
+]
+ignore-build-dependencies = true
+ignore-dev-dependencies = true
+
+# buckette-cli's own licence is the LICENSE at the root, and nothing else:
+# without this, cargo-about also lists any LICENSE copy it finds under the
+# crate's directory (e.g. in target/distrib after a local `dist build`).
+[buckette-cli.clarify]
+license = "Apache-2.0"
+
+[[buckette-cli.clarify.files]]
+path = "LICENSE"
+license = "Apache-2.0"
+checksum = "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"

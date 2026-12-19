@@ -36,3 +36,8 @@ libc = "0.2"
 opt-level = "z"
 lto = true
 strip = true
+
+# The profile the release binaries are built with (dist, see
+# dist-workspace.toml): the release profile as it is.
+[profile.dist]
+inherits = "release"

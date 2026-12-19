@@ -2,6 +2,7 @@ pub mod auction;
 pub mod attribution;
 pub mod config;
 pub mod consume;
+pub mod create;
 pub mod delegate;
 pub mod delete;
 pub mod depletion_warning;

@@ -25,6 +25,7 @@ Commands:
   labels    the bucket labels in use, with how many buckets carry each
   class-floors  suggested consume-class floors from the ledger, with a replay
   replenishment-dry-run  a replenishment policy replayed against the ledger
+  create    create a bucket: a new top-level one, or a child with --parent-id
   consume   consume an amount from one dimension of one bucket (Strict mode)
   reserve   hold amounts without consuming them; settle later (reservations topic)
   reservations  a bucket's active reservations (by transaction id too)
@@ -47,6 +48,7 @@ Commands:
   metadata  view (get), merge into (merge) or replace (set) a bucket's metadata JSON
   limits    view (get) or set/clear (set) a dimension's raMaximum cap
   dimension add a dimension, flip its mode, or set its overage line
+            and overrun limit
   replenish credit a bucket now; adds to the balance unless told otherwise
   replenish-schedule  set or delete a bucket's automatic replenishment policy
   threshold           set or delete a dimension's balance-warning levels
@@ -71,6 +73,7 @@ Commands:
   config    write (init), test (check), or update the pinned bucket (pin);
             manage named contexts (list, use, remove) picked with --alias
   help      this command
+  --version print the version (and the git revision it was built from)
   mcp       run this binary as an MCP stdio server instead of one-shot CLI use
   describe  print this CLI's argument schema as JSON (agents-exe protocol)
   run       agents-exe protocol: run one command via --command <name> [flags]
@@ -89,7 +92,7 @@ operator. Once you have the host, GET <host>/docs/llm.md is the guide to
 the API behind this tool.
 
 Topics (run `help --topic <name>`):
-  quickstart, status, tree, list, history, periods, breakdown, claim-value, labels, class-floors, replenishment-dry-run, consume, reservations, claim-reservation, drain, freeze, unfreeze,
+  quickstart, status, tree, list, history, periods, breakdown, claim-value, labels, class-floors, replenishment-dry-run, create, consume, reservations, claim-reservation, drain, freeze, unfreeze,
   archive, delete, metadata, limits, dimension, replenish, replenish-schedule, threshold, topup,
   depletion-warning, pacing-curve, split,
   delegate, auctions, pack, attribution, columns, receipts, listen, mcp, describe, run, status-lifecycle, error-handling,
@@ -114,7 +117,9 @@ quickstart — five commands to get productive.
      buckette-core)
 
   2. buckette-cli list --roots-only
-     (find a bucket id to work with; see the list topic)
+     (find a bucket id to work with; see the list topic. None yet? Make
+     one: buckette-cli create --title \"my first budget\" --amounts
+     tokens=1000 --unit tok, with the tenant's admin key; see create)
 
   3. buckette-cli status --bucket-id <id>
      (see current balance per dimension before doing anything)
@@ -161,7 +166,10 @@ A MeteredOverage dimension's balance line also carries its mode, its
 overage line (line=none: unbounded, never refused) and its all-time
 overage (consumed below zero) and forgiven debt (written off at a reset):
 `usd: current=-30 mode=MeteredOverage line=100 overage-all-time=30
-forgiven-all-time=0`. The period's own figures are in `periods`.",
+forgiven-all-time=0`. With an overrun limit it also carries
+`overrun-limit=<n> overrun-all-time=<n>` (bsTotalOverrunAllTime: used past
+the line by commits, recorded and never charged). The period's own figures
+are in `periods`.",
 
         "tree" => "\
 tree — a bucket's descendants.
@@ -175,7 +183,7 @@ instead of hardcoding them.",
         "list" => "\
 list — bucket ids across the tenant, or just root ones.
 
-  buckette-cli list [--status <status>] [--limit <n>] [--roots-only <any>]
+  buckette-cli list [--status <status>] [--limit <n>] [--roots-only]
 
 --status is matched against the raw DB value, which is lowercase
 (active/frozen/depleted/archived) even though bucket JSON reports it
@@ -188,8 +196,10 @@ parent=<parent-id> last-consumed=<ts>`. Pass --roots-only to only print
 buckets with no parent (client-side filter — buckette-core has no
 server-side \"parent is null\" filter, so this fetches up to --limit
 buckets and filters locally; raise --limit if you have more than 200
-buckets and roots aren't showing up). Use this when you don't already have
-a bucket id to start `tree` from.
+buckets and roots aren't showing up). --roots-only is a switch; the older
+spelling with a value (`--roots-only yes`) still works, and `--roots-only
+false` turns it off. Use this when you don't already have a bucket id to
+start `tree` from.
 
 last-consumed is a second GET /buckets/:id/stats call per listed bucket
 (there's no bulk endpoint for it) — `never` means no bucket.consumed event
@@ -322,7 +332,9 @@ closed ones newest first, per dimension: opening, closing (closed only), low,
 credited, consumed, shortfall, shortfall-unkeyed and discarded by cause
 (carryover, overflow); on a MeteredOverage dimension also overage (the part
 of consumed that went below zero) and forgiven (debt a reset wrote off), when
-either is non-zero. The next page is printed as `more: --before <time>`.
+either is non-zero, and overrun (dpOverrun: used past the line by a commit,
+recorded and never charged, so not a part of consumed; used = consumed +
+overrun) when non-zero, per class too. The next page is printed as `more: --before <time>`.
 Unspent = closing balance of a closed period, or opening - consumed on the
 open one; allowance cut with no extra shortfall = opening - low. Shortfall is
 exact (consumes sent with an idempotency key); shortfall-unkeyed is an upper
@@ -411,8 +423,11 @@ commit   POST .../reservations/:rid/commit: without --amounts the full hold
          MeteredOverage dimension, checked like a consume of the part past
          the hold (down to the overage line, and the class floor); past
          the line the whole commit is refused (exit 2, insufficient_resources)
-         and the hold stays, to commit again with less. Other dimensions
-         refuse it (exit 2): consume the excess separately.
+         and the hold stays, to commit again with less; unless the
+         dimension has an overrun limit (dimension --overrun-limit): then
+         the balance stops at the line and the rest, up to that limit, is
+         printed as overrun: (recorded as used, never charged). Other
+         dimensions refuse it (exit 2): consume the excess separately.
          --metadata (crqMetadata: JSON, or key=value pairs read as strings;
          at most 1 KiB) is written in the commit's bucket.consumed event,
          which `history` shows: say which session or model did the work.
@@ -540,7 +555,15 @@ class and bucket (`delegate`), so the class cannot be mistyped.
    dimension of another mode, an older release), the hold is committed and
    that part consumed in the class (idempotency key <transaction
    id>:excess), where a refusal is measured as the class's shortfall; so is
-   a used dimension the hold does not have. An older release that refuses
+   a used dimension the hold does not have. A dimension with an overrun
+   limit (dimension --overrun-limit, a buckette-core with overrun) takes
+   the whole use in the one commit: what the line leaves is booked as
+   overrun, printed, and nothing is consumed. Past that limit the core
+   answers 409 with how much less to commit; pace reads the bucket, and
+   when a refused dimension carries raOverrunLimit it commits once more
+   with that much less and names the rest in the commit's metadata
+   (pastOverrunLimit) instead of consuming it. Without raOverrunLimit (an
+   older core, or the dimension did not opt in) it settles the old way. An older release that refuses
    a 0 gets the hold released and its use consumed the same way. No
    --usage-file, or one never written or unreadable: every hold is
    committed in full, and that is printed.
@@ -657,10 +680,19 @@ and defaults to strict:
            true|false (default true) controls whether the scheduler deducts
            automatically once satisfiable (true) or just fires
            bucket.resources_available and leaves the follow-up consume to
-           the caller (false) — AsyncConfig's acAutoConsume. This CLI does
-           not expose async's per-request callback fields
-           (acCallbackUrl/Secret/Metadata) — only the tenant's standing
-           webhook subscriptions fire.
+           the caller (false) — AsyncConfig's acAutoConsume.
+           --callback-url <url> adds a callback for this one call
+           (acCallbackUrl): buckette-core POSTs to it once, when the
+           pending intent resolves (fulfilled, notified or expired), on
+           top of the tenant's standing webhook subscriptions.
+           --callback-secret <s> signs it (X-Buckette-Signature, HMAC-SHA256
+           of the body) and --callback-metadata '<json>' is echoed on it.
+           The URL's host must be on the tenant's callback allowlist (PUT
+           /callback-allowlist) and covered by a verified destination (POST
+           /destinations); otherwise buckette-core refuses the whole call
+           and nothing is queued. The callback flags are refused without
+           --mode async. reserve and claim-reservation create take them
+           the same way.
 
 That atomicity is per-request, not a guarantee the balance stays
 non-negative in every bucket configuration — whether a dimension can go
@@ -668,7 +700,9 @@ negative depends on that bucket's own setup on the server side, not on
 this CLI. Prints the outcome: success (with what was consumed/remains),
 shortfall, or pending (async queued, or a wait that timed out with a
 shortfall still outstanding). A success that took a metered-overage dimension
-below zero also prints `overage:`, the part of the consume past zero.
+below zero also prints `overage:`, the part of the consume past zero; a
+commit that booked overrun prints `overrun:` (used past the line, recorded
+and never charged).
 
 On a shortfall, \"available\" does NOT mean the bucket's current balance
 — it means \"the requested amounts for the *other* requested dimensions
@@ -741,15 +775,17 @@ on the bucket; the server rejects an unknown dimension name.",
 
         "dimension" => "\
 dimension — add a new dimension to an existing bucket, flip an existing
-dimension's mode, or set a MeteredOverage dimension's overage line.
+dimension's mode, or set a MeteredOverage dimension's overage line and
+overrun limit.
 
   buckette-cli dimension add --bucket-id <id> --dimension <name> --unit <label> \\
     [--current <n>] [--max <n>] [--mode locking|reporting|metered-overage] \\
-    [--overage-limit <n>|none]
+    [--overage-limit <n>|none] [--overrun-limit <n>]
   buckette-cli dimension mode --bucket-id <id> --dimension <name> \\
     --mode locking|reporting|metered-overage [--overage-limit <n>|none] \\
-    [--reset-current <n>] [--confirm-demote true]
-  buckette-cli dimension line --bucket-id <id> --dimension <name> --overage-limit <n>|none
+    [--overrun-limit <n>|none] [--reset-current <n>] [--confirm-demote true]
+  buckette-cli dimension line --bucket-id <id> --dimension <name> \\
+    [--overage-limit <n>|none] [--overrun-limit <n>|none]
 
 Three modes. locking: consumption is refused at zero. reporting: never
 refused, the balance may go negative, nothing is gated. metered-overage:
@@ -758,6 +794,13 @@ consumption may take the balance below zero down to the line; the part of
 each consume below zero is the overage (shown by `consume`, `status` and
 `periods`). --overage-limit none means no line: never refused, every unit
 past zero is overage. Prefer a line; an unbounded one is allowed.
+
+--overrun-limit (raOverrunLimit, metered-overage only, opt-in) is the most
+one commit of a hold may book as overrun past the line instead of being
+refused: the balance is charged down to the line and stops there, and the
+rest of what the commit names, up to the limit, is recorded as used but
+never charged (`commit` prints it as overrun:, `status` and `periods` show
+it beside overage). Without one, a commit past the line is refused whole.
 
 `add` calls PATCH /buckets/:id with pbrAddDimensions. --current defaults to
 0, --max to uncapped, --mode to locking. A name already on the bucket is
@@ -772,11 +815,13 @@ balance needs no --reset-current, and passing one anyway is rejected as
 unneeded. Demoting to reporting is rejected unless --confirm-demote true is
 passed, since that direction silently stops the dimension from gating
 consumption rather than risking bad data. Flipping to metered-overage takes
---overage-limit for the line (left out, a dimension that already had one
-keeps it).
+--overage-limit for the line and --overrun-limit for the overrun limit
+(dmcOverrunLimit; left out, a dimension that already had either keeps it;
+none removes it).
 
-`line` calls PATCH /buckets/:id with pbrOverageLimits: a number sets the
-line, none removes it. The dimension must already be metered-overage.
+`line` calls PATCH /buckets/:id with pbrOverageLimits for --overage-limit
+and pbrOverrunLimits for --overrun-limit, one or both: a number sets it,
+none removes it. The dimension must already be metered-overage.
 
 Both actions need an admin-scoped key, and neither cascades: existing child
 buckets are not changed.",
@@ -1037,12 +1082,47 @@ Give every child a title: --metadata '{\"buckette/bucket-title\":\"<what it is f
 (required by convention; ideally also \"buckette/labels\": [\"k:v\"]). A bucket
 without one shows as a bare id in the Console.",
 
+        "create" => "\
+create — create a bucket: a new top-level bucket, or a child of one.
+
+  buckette-cli create --title \"<what it is for>\" --amounts tokens=100000 \\
+    [--unit tok | --unit tokens=tok,usd=EUR] [--max <n>|none] \\
+    [--mode locking|reporting|metered-overage [--overage-limit <n>|none] \\
+      [--overrun-limit <n>]] [--labels a,b] [--description \"...\"] [--metadata '<json>'] \\
+    [--parent-id <id>] [--expires-at <iso8601>] [--idempotency-key <k>]
+
+  buckette-cli create --title \"...\" --dimension tokens --amount 100000
+  buckette-cli create --title \"...\" --resources '{\"tokens\": {\"raCurrent\": 100,
+    \"raMaximum\": 1000, \"raUnit\": \"tok\", \"raMode\": \"Locking\"}}'
+
+Calls POST /buckets (cbrResources, cbrMetadata, cbrParentId, ...). Each
+dimension starts at its amount and is capped at it (raMaximum) unless
+--max says otherwise (--max <n> with one dimension, --max none for
+uncapped); its unit label defaults to its name; --mode applies to every
+dimension (locking by default). For anything else (a different maximum
+per dimension, mixed modes) pass the whole cbrResources object with
+--resources instead; raReserved defaults to 0 and raUnit to the name.
+
+--title is required (buckette/bucket-title): a bucket without one shows as
+a bare id in the Console. --labels and --description write
+buckette/labels and buckette/description; --metadata adds other keys.
+
+Without --parent-id the bucket is top-level, which needs a tenant-wide
+admin key (a key scoped to a subtree gets 403 forbidden). With
+--parent-id it is created under that bucket, with its own resources (it
+takes nothing from the parent: to carve a child out of a parent's
+balance, use split). A bucket pinned in the config is never used as the
+parent. Prints the new bucket's id on the first line (`created bucket
+<id> (<status>)`); --json prints buckette-core's answer instead. Pin it
+with `config pin --bucket-id <id>` to make it the default bucket.",
+
         "delegate" => "\
 delegate — mint a new API key, optionally confined to one bucket's subtree.
 
   buckette-cli delegate --name <label> --scopes read,consume \\
     [--bucket-id <id>] [--expires-at <iso8601> | --expires-in-minutes <n>] \\
-    [--rate-limit-rpm <n>] [--rate-limit-burst <n>]
+    [--rate-limit-rpm <n>] [--rate-limit-burst <n>] \\
+    [--link-url <https://...> [--link-label <text>]]
 
 Calls POST /api-keys. --scopes is comma-separated from: read, consume,
 refill, admin, bid (ScopeBid: an auction participant's scope, see the
@@ -1054,7 +1134,10 @@ new server-side auth logic beyond what /api-keys already enforces. Omit
 --bucket-id for a tenant-wide key (only a caller with an unscoped key may
 do this). Prints the new key's id and its plaintext key exactly once —
 buckette-core stores only a SHA-256 hash, so this is the only time it is
-ever shown; store it immediately.",
+ever shown; store it immediately. --link-url (an http:// or https://
+address) and --link-label set the key's buckette/link-url and
+buckette/link-label metadata: the Console links the key's row to that page,
+such as the dashboard of the robot or service the key is for.",
 
         "auctions" | "auction" | "bid" | "bids" => "\
 auctions — sell a bucket's resources by the unit, or the bucket itself,
@@ -1237,13 +1320,22 @@ stop).
   buckette-cli listen --channel-id <id> --channel-token <token> \\
       --notifier-url http://localhost:8095
 
-  buckette-cli listen --acquire yes --notifier-url http://localhost:8095
+  buckette-cli listen --acquire --admin-secret <secret> \\
+      --notifier-url http://localhost:8095
       (creates a fresh channel first, pins it into the resolved config
       file, then starts polling it — reuse the same config file on later
       `listen` calls to resume the same channel instead of minting a new
       one every run)
 
-  buckette-cli listen --sse yes ...
+Where a channel comes from. --acquire creates one on the notifier
+directly, and that needs the notifier's admin secret (--admin-secret,
+sent as X-Notifier-Admin-Secret), which only the notifier's operator has:
+use it with a notifier you run yourself. With a hosted tenant, open the
+tenant in the buckette Console, go to Firehose, set up the feed, and copy
+the command under \"Listen from the CLI\": it carries the channel's
+--channel-id, --channel-token and --notifier-url.
+
+  buckette-cli listen --sse ...
       (stream over GET .../sse — one held-open connection — instead of
       the default long-poll loop; same channel, same events, same
       reconnect-on-drop behavior)
@@ -1259,14 +1351,17 @@ except this pins under a `notifier_channel` key, separate from the
 api-key/tenant/bucket fields `config init` writes. The channel belongs to
 a context, not the file: `listen --acquire yes --alias <name>` pins it
 into that named context, so one file can hold a channel per context.
+--acquire and --sse are switches; the older spelling with a value
+(`--acquire yes`) still works.
 
 This talks to a notifier instance directly,
 not to buckette-core or control-plane — there is no --api-key/--base-url
-involved. `--acquire`'s optional --metadata (JSON) and --kind (none/budgetz)
+involved. `--acquire`'s optional --metadata (JSON) and --kind (none/buckette)
 map onto POST /channels' own fields; --admin-secret is sent as
-X-Notifier-Admin-Secret if the notifier requires one.
+X-Notifier-Admin-Secret, and a notifier that requires one refuses
+--acquire without it.
 
-`--sse yes` switches transport only — everything else about the command is
+`--sse` switches transport only — everything else about the command is
 unchanged. Long-polling (the default) makes one HTTP round trip per drain
 attempt; SSE holds one connection open and has the notifier push each
 event down it as it's queued, with a periodic keepalive frame so

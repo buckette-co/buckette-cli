@@ -114,7 +114,8 @@ fn format_available(resource: Option<&Value>, balance: &Value) -> String {
 
 /// A MeteredOverage dimension's line and all-time overage, appended to its
 /// balance line: ` mode=MeteredOverage line=100 overage-all-time=30
-/// forgiven-all-time=0`. `line=none` means unbounded (never refused). Empty
+/// forgiven-all-time=0`, then `overrun-limit=<n> overrun-all-time=<n>` when
+/// the dimension books overrun. `line=none` means unbounded (never refused). Empty
 /// for the other two modes, so their line reads as before. The period's own
 /// overage is in `periods` (dpOverage).
 fn format_overage(stats: &Value, ra: Option<&Value>, dim: &str) -> String {
@@ -130,11 +131,23 @@ fn format_overage(stats: &Value, ra: Option<&Value>, dim: &str) -> String {
     let all_time = |key: &str| {
         stats.get(key).and_then(|m| m.get(dim)).map(Value::to_string).unwrap_or_else(|| "0".into())
     };
-    format!(
+    let mut out = format!(
         " mode=MeteredOverage line={line} overage-all-time={} forgiven-all-time={}",
         all_time("bsTotalOverageAllTime"),
         all_time("bsTotalForgivenAllTime"),
-    )
+    );
+    // Overrun: used past the line by a commit, recorded and never charged
+    // (not part of consumed). Shown where the dimension books it, or a
+    // total was recorded before its limit was removed.
+    let overrun_limit = ra.get("raOverrunLimit").filter(|v| !v.is_null());
+    let overrun_total = stats.get("bsTotalOverrunAllTime").and_then(|m| m.get(dim));
+    if let Some(l) = overrun_limit {
+        out.push_str(&format!(" overrun-limit={l}"));
+    }
+    if overrun_limit.is_some() || overrun_total.is_some() {
+        out.push_str(&format!(" overrun-all-time={}", all_time("bsTotalOverrunAllTime")));
+    }
+    out
 }
 
 /// Renders the "buckette/promised" convention documented in `GET
@@ -248,6 +261,26 @@ mod tests {
         );
         let unbounded = json!({ "usd": { "raMode": "MeteredOverage" } });
         assert!(format_stats("b", &stats, Some(&unbounded), None).contains("line=none"));
+    }
+
+    #[test]
+    fn an_overrun_limit_shows_with_the_all_time_overrun() {
+        let stats = json!({
+            "bsCurrentBalance": { "usd": -20.0 },
+            "bsTotalOverageAllTime": { "usd": 20.0 },
+            "bsTotalOverrunAllTime": { "usd": 25.0 }
+        });
+        let resources = json!({ "usd": { "raMode": "MeteredOverage", "raOverageLimit": 20, "raOverrunLimit": 100 } });
+        assert!(
+            format_stats("b", &stats, Some(&resources), None)
+                .ends_with("line=20 overage-all-time=20.0 forgiven-all-time=0 overrun-limit=100 overrun-all-time=25.0"),
+            "{}",
+            format_stats("b", &stats, Some(&resources), None)
+        );
+        // No limit and no total: the line reads as before.
+        let none = json!({ "bsCurrentBalance": { "usd": 1 } });
+        let plain = json!({ "usd": { "raMode": "MeteredOverage", "raOverageLimit": 20 } });
+        assert!(!format_stats("b", &none, Some(&plain), None).contains("overrun"));
     }
 
     #[test]

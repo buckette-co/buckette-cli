@@ -1,6 +1,6 @@
 [package]
 name = "buckette-cli"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 description = "Command-line client and MCP server for buckette-core, the bucket-based resource budgeting API"
 homepage = "https://buckette.co"

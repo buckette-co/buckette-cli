@@ -25,7 +25,10 @@ pub fn text(client: &Client, args: &HashMap<String, String>) -> Result<String, C
         .as_array()
         .ok_or_else(|| CliError::Api("expected an array from GET /buckets".into()))?;
 
-    let roots_only = args.contains_key("roots-only");
+    // A switch: `--roots-only` alone (or with any value but false/no/0/off,
+    // so `--roots-only yes` still works). The MCP tool sends a boolean,
+    // and `false` must not mean "roots only".
+    let roots_only = args::switch_on(args, "roots-only");
     let mut lines = Vec::new();
     for bucket in arr {
         let parent = bucket.get("bucketParentId").and_then(Value::as_str);

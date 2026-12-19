@@ -153,7 +153,7 @@ fn initialize_result() -> Value {
 fn instructions() -> String {
     format!(
         "buckette-cli reads and changes buckets on a buckette-core instance: balances per \
-         dimension, consume, hold and settle reservations (reserve, refresh, grow, commit, release; \
+         dimension, create a bucket (create), consume, hold and settle reservations (reserve, refresh, grow, commit, release; \
          check and eta before starting), hold across several buckets and settle for what was used \
          (claim-reservation), split a child bucket, delegate a key scoped to it, replenishment \
          (replenish credits a bucket now, adding to its balance by default), thresholds, automatic top-ups (topup) and the projected-depletion warning \
@@ -209,6 +209,47 @@ mod tests {
         );
         assert_eq!(r["isError"], false);
         assert!(r["content"][0]["text"].as_str().unwrap().contains("tokens at or below 20% of its maximum"), "{r}");
+    }
+
+    #[test]
+    fn create_is_a_tool_that_makes_a_titled_top_level_bucket() {
+        let created = json!({"bucketId": "00000009-0000-0000-0000-000000000001", "bucketStatus": "Active", "bucketParentId": null,
+            "bucketMetadata": {"buckette/bucket-title": "agent budget"},
+            "bucketResources": {"tokens": {"raCurrent": 50, "raMaximum": 50, "raReserved": 0, "raUnit": "tok", "raMode": "Locking"}}});
+        let (core, seen) = crate::commands::receipt::tests::fake_core(vec![("POST", "/buckets".to_string(), 201, created.to_string())], 1);
+        // A pinned bucket (here a default bucket-id) must not become the parent.
+        let defaults: HashMap<String, String> = [("bucket-id".to_string(), "00000005-0000-0006-0000-000700000008".to_string())].into();
+        let params = json!({"name": "create", "arguments": {"title": "agent budget", "amounts": {"tokens": 50}, "unit": "tok",
+            "base-url": core, "api-key": "bk_test"}});
+        let r = call_tool(&params, &defaults, &Arc::new(Mutex::new(false))).unwrap();
+        let (line, body) = seen.recv().unwrap();
+        assert_eq!(line, "POST /buckets");
+        let body: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(body["cbrResources"]["tokens"]["raMaximum"], json!(50));
+        assert_eq!(body["cbrMetadata"]["buckette/bucket-title"], json!("agent budget"));
+        assert!(body.get("cbrParentId").is_none(), "{body}");
+        assert_eq!(r["isError"], false);
+        assert!(r["content"][0]["text"].as_str().unwrap().starts_with("created bucket 00000009-0000-0000-0000-000000000001 (Active)"), "{r}");
+    }
+
+    #[test]
+    fn list_roots_only_false_lists_every_bucket() {
+        let buckets = json!([
+            {"bucketId": "00000000-0000-0000-0000-00000000000a", "bucketStatus": "Active", "bucketParentId": null},
+            {"bucketId": "00000000-0000-0000-0000-00000000000b", "bucketStatus": "Active", "bucketParentId": "00000000-0000-0000-0000-00000000000a"}
+        ]);
+        for (roots_only, lines) in [(false, 2), (true, 1)] {
+            let mut routes = vec![("GET", "/buckets?limit=200".to_string(), 200, buckets.to_string())];
+            for id in ["00000000-0000-0000-0000-00000000000a", "00000000-0000-0000-0000-00000000000b"].iter().take(lines) {
+                routes.push(("GET", format!("/buckets/{id}/stats"), 200, json!({"bsLastConsumedAt": null}).to_string()));
+            }
+            let n = routes.len();
+            let (core, _seen) = crate::commands::receipt::tests::fake_core(routes, n);
+            let params = json!({"name": "list", "arguments": {"roots-only": roots_only, "base-url": core, "api-key": "bk_test"}});
+            let r = call_tool(&params, &HashMap::new(), &Arc::new(Mutex::new(false))).unwrap();
+            let text = r["content"][0]["text"].as_str().unwrap();
+            assert_eq!(text.lines().count(), lines, "roots-only {roots_only}: {text}");
+        }
     }
 
     #[test]
@@ -418,6 +459,33 @@ fn tool_list() -> Value {
             }
         },
         {
+            "name": "create",
+            "description": "Create a bucket (POST /buckets): a new top-level bucket by default, which needs a tenant-wide admin key; with parent-id, a child of that bucket (an admin key scoped to a subtree may only create inside it). Always give a title, what the bucket is for. Each dimension starts at its amount and is capped at it unless max says otherwise. To carve a child out of an existing bucket's balance, use split instead. Answers the new bucket's id.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "title": { "type": "string", "description": "What the bucket is for (buckette/bucket-title), e.g. 'run 4812: summarise inbox'" },
+                    "amounts": { "type": "string", "description": "Each dimension's starting balance, <dim>=<n>,... or a JSON object (or dimension with amount)" },
+                    "dimension": { "type": "string", "description": "With amount: the one dimension" },
+                    "amount": { "type": "number", "description": "With dimension: its starting balance" },
+                    "unit": { "type": "string", "description": "raUnit label: one for every dimension (tok), or <dim>=<unit>,... (default the dimension's name)" },
+                    "max": { "type": "string", "description": "One dimension: its raMaximum (default its amount); none: uncapped (with several dimensions, only none)" },
+                    "mode": { "type": "string", "description": "locking (default), reporting or metered-overage, for every dimension" },
+                    "overage-limit": { "type": "string", "description": "With mode=metered-overage: the line below zero, or none" },
+                    "overrun-limit": { "type": "string", "description": "With mode=metered-overage: raOverrunLimit, the most one commit of a hold may book as overrun past the line (recorded as used, never charged) instead of being refused; omit for none (a commit past the line is refused whole)" },
+                    "resources": { "type": "string", "description": "Instead of amounts/unit/max/mode: the whole cbrResources JSON object, {\"<dim>\": {\"raCurrent\": n, \"raMaximum\": n, \"raUnit\": \"...\", \"raMode\": \"Locking\"}}" },
+                    "labels": { "type": "string", "description": "Comma-separated labels (buckette/labels)" },
+                    "description": { "type": "string", "description": "A sentence on what the bucket funds (buckette/description)" },
+                    "metadata": { "type": "string", "description": "Further metadata, a JSON object (title, labels and description are added to it)" },
+                    "parent-id": { "type": "string", "description": "Create the bucket under this one (omit for a top-level bucket); a pinned bucket is never used" },
+                    "expires-at": { "type": "string", "description": "Optional ISO-8601 expiry" },
+                    "idempotency-key": { "type": "string", "description": "cbrIdempotencyKey: a retry with the same key makes one bucket" },
+                    "format": { "type": "string", "enum": ["text", "json"], "description": "json: buckette-core's answer as is" }
+                },
+                "required": ["title"]
+            }
+        },
+        {
             "name": "consume",
             "description": "Consume an amount from one dimension of one bucket. Default mode 'strict': fully succeeds or is rejected as a shortfall, never partial.",
             "inputSchema": {
@@ -431,6 +499,9 @@ fn tool_list() -> Value {
                     "timeout": { "type": "number", "description": "Seconds to poll before giving up; required when mode=wait" },
                     "async-timeout": { "type": "number", "description": "Seconds until a pending intent expires; required when mode=async" },
                     "auto-consume": { "type": "string", "description": "true (default) or false; only used when mode=async" },
+                    "callback-url": { "type": "string", "description": "mode=async only: acCallbackUrl, called once when the pending intent resolves (its host must be on the tenant's callback allowlist and a verified destination)" },
+                    "callback-secret": { "type": "string", "description": "With callback-url: HMAC signing secret (X-Buckette-Signature)" },
+                    "callback-metadata": { "type": "string", "description": "With callback-url: JSON echoed on the delivery" },
                     "idempotency-key": { "type": "string", "description": "Optional. Reuse the same key when retrying the same consume so it runs once; a fresh one is generated when omitted" },
                     "nonce": { "type": "string", "description": "Optional. Ask for a signed receipt under this nonce; a success then carries a `receipt:` line, checkable with verify-receipt" },
                     "class": { "type": "string", "description": "Optional consume class (crClass); its floor applies" }
@@ -662,7 +733,7 @@ fn tool_list() -> Value {
         },
         {
             "name": "dimension",
-            "description": "Add a new dimension to an existing bucket, flip an existing dimension's mode, or set a MeteredOverage dimension's overage line (PATCH pbrAddDimensions / pbrDimensionMode / pbrOverageLimits). Three modes: Locking (consumption refused at zero), Reporting (never refused, balance may go negative, no gate) and MeteredOverage (gated like Locking but at minus the overage line: consumption may take the balance below zero down to the line, and the part below zero is counted as overage; with no line it is never refused). For action=add, a name already on the bucket is rejected, never overwritten. For action=mode, promoting a negative (or over-cap) balance to Locking needs reset-current; demoting Locking to Reporting needs confirm-demote=true. For action=line, overage-limit sets the line, or 'none' removes it (unbounded). Existing child buckets are never changed. Needs an admin-scoped key.",
+            "description": "Add a new dimension to an existing bucket, flip an existing dimension's mode, or set a MeteredOverage dimension's overage line and overrun limit (PATCH pbrAddDimensions / pbrDimensionMode / pbrOverageLimits / pbrOverrunLimits). Three modes: Locking (consumption refused at zero), Reporting (never refused, balance may go negative, no gate) and MeteredOverage (gated like Locking but at minus the overage line: consumption may take the balance below zero down to the line, and the part below zero is counted as overage; with no line it is never refused). For action=add, a name already on the bucket is rejected, never overwritten. For action=mode, promoting a negative (or over-cap) balance to Locking needs reset-current; demoting Locking to Reporting needs confirm-demote=true. For action=line, overage-limit sets the line, or 'none' removes it (unbounded), and overrun-limit sets raOverrunLimit (pbrOverrunLimits), or 'none' removes it; either or both. overrun-limit is the most one commit of a hold may book as overrun past the line (recorded as used, never deducted, so the balance stops at the line) instead of the commit being refused; it may also be given with mode=metered-overage on add and mode. Existing child buckets are never changed. Needs an admin-scoped key.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -674,6 +745,7 @@ fn tool_list() -> Value {
                     "max": { "type": "number", "description": "For action=add: raMaximum (omit for uncapped)" },
                     "mode": { "type": "string", "description": "locking, reporting or metered-overage -- default locking for add, required target for mode" },
                     "overage-limit": { "type": "string", "description": "With mode=metered-overage (add, mode) or for action=line: how far below zero consumption may go, a non-negative number, or 'none' for no line (never refused). For mode, left out keeps an existing line" },
+                    "overrun-limit": { "type": "string", "description": "With mode=metered-overage (add, mode) or for action=line: raOverrunLimit, the most one commit of a hold may book as overrun past the line, a non-negative number, or 'none' to remove it (a commit past the line is then refused whole). For mode, left out keeps an existing limit" },
                     "reset-current": { "type": "number", "description": "For action=mode, promoting to locking: required if raCurrent is negative or exceeds raMaximum" },
                     "confirm-demote": { "type": "boolean", "description": "For action=mode, demoting to reporting: must be true" }
                 },
@@ -849,7 +921,9 @@ fn tool_list() -> Value {
                     "expires-at": { "type": "string", "description": "Optional ISO-8601 expiry (mutually exclusive with expires-in-minutes)" },
                     "expires-in-minutes": { "type": "number", "description": "Optional expiry as a duration from now (mutually exclusive with expires-at)" },
                     "rate-limit-rpm": { "type": "number", "description": "Optional per-key rate limit" },
-                    "rate-limit-burst": { "type": "number", "description": "Optional per-key burst limit" }
+                    "rate-limit-burst": { "type": "number", "description": "Optional per-key burst limit" },
+                    "link-url": { "type": "string", "description": "Optional http(s) page about the new key (its robot's or service's dashboard); the Console links the key's row to it" },
+                    "link-label": { "type": "string", "description": "Optional text of that link (needs link-url)" }
                 },
                 "required": ["name", "scopes"]
             }
@@ -1102,10 +1176,10 @@ fn tool_list() -> Value {
                     "channel-id": { "type": "string", "description": "Existing channel to poll (falls back to a pinned one)" },
                     "channel-token": { "type": "string", "description": "That channel's poll bearer token" },
                     "notifier-url": { "type": "string", "description": "Notifier base URL (default http://localhost:8095)" },
-                    "acquire": { "type": "boolean", "description": "Create a fresh channel on notifier-url first, then pin and poll it" },
+                    "acquire": { "type": "boolean", "description": "Create a fresh channel on notifier-url first, then pin and poll it. Needs the notifier's admin secret (admin-secret); with a hosted tenant, create the channel in the Console (Firehose) and pass channel-id and channel-token instead" },
                     "metadata": { "type": "string", "description": "For acquire: optional JSON object stored on the new channel" },
                     "kind": { "type": "string", "description": "For acquire: channel kind, 'none' (default) or 'buckette' ('budgetz', its name before 2026-10-05, is still accepted)" },
-                    "admin-secret": { "type": "string", "description": "For acquire: sent as X-Notifier-Admin-Secret if required" },
+                    "admin-secret": { "type": "string", "description": "For acquire: the notifier's admin secret, sent as X-Notifier-Admin-Secret (its operator has it)" },
                     "path": { "type": "string", "description": "Config file to read/write the pinned channel from" },
                     "sse": { "type": "boolean", "description": "Use the SSE transport (one held-open connection) instead of long-polling" }
                 }
@@ -1273,6 +1347,12 @@ fn call_tool(
         "replenishment-dry-run" => {
             let (client, bucket_id) = budgetz_client(&flags)?;
             Ok(text_result(commands::replenishment_dry_run::execute(&client, &flags, bucket_id, false)?, false))
+        }
+        "create" => {
+            // A pinned bucket is never the parent: only parent-id names one.
+            let (client, _bucket_id) = budgetz_client(&flags)?;
+            let answer = commands::create::execute(&client, &flags)?;
+            Ok(text_result(commands::reservations::render(&answer, &flags)?, false))
         }
         "consume" => {
             let (client, bucket_id) = budgetz_client(&flags)?;

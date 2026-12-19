@@ -33,7 +33,14 @@
 //!    the class (idempotency key `<tx>:excess`; a refusal is measured as a
 //!    shortfall); an older release that refuses a `0` gets the hold
 //!    released and the use consumed the same way. A dimension no hold
-//!    covers is consumed that way too. No usage file, or one that cannot be
+//!    covers is consumed that way too. A dimension with `raOverrunLimit` (a
+//!    buckette-core with overrun) takes the whole use in that one commit:
+//!    what the line leaves is booked as overrun (`coOverrun`), nothing is
+//!    consumed. Past the overrun limit (409 with how much less to commit),
+//!    pace reads the bucket: a refused dimension with `raOverrunLimit` gets
+//!    one more commit with that much less, the rest named in the metadata
+//!    (`pastOverrunLimit`), still no consume; otherwise the old way above.
+//!    No usage file, or one that cannot be
 //!    read: every hold is committed in full and that is said (an unmeasured
 //!    run must not look free).
 //! 4. Exit with the command's status.
@@ -972,10 +979,95 @@ fn past_hold_refused(m: &str) -> bool {
         || m.contains("\"errCode\":\"bucket_not_active\"")
 }
 
+/// What a 409 `insufficient_resources` names: per dimension, how much less
+/// to commit for the commit to pass (`errDetails`). `None` for any other
+/// refusal, or a body without that map.
+pub fn refused_by(m: &str) -> Option<Amounts> {
+    if !m.contains("insufficient_resources") {
+        return None;
+    }
+    let body: Value = serde_json::from_str(&m[m.find('{')?..]).ok()?;
+    let details = body.get("errDetails")?.as_object()?;
+    let out: Amounts = details.iter().filter_map(|(k, v)| v.as_f64().map(|f| (k.clone(), f))).collect();
+    (!out.is_empty()).then_some(out)
+}
+
+/// The dimensions of `bucket` that book overrun (`raOverrunLimit`, set on a
+/// MeteredOverage dimension of a buckette-core that has overrun). An older
+/// core never sends the key, so an empty answer is "this core, or this
+/// dimension, does not overrun"; a failed read is said and counts as empty.
+fn overrun_dimensions(client: &Client, bucket: &str) -> std::collections::BTreeSet<String> {
+    match client.get(&format!("/buckets/{bucket}")) {
+        Ok(b) => b
+            .get("bucketResources")
+            .and_then(Value::as_object)
+            .map(|r| {
+                r.iter()
+                    .filter(|(_, ra)| ra.get("raOverrunLimit").is_some_and(|v| !v.is_null()))
+                    .map(|(k, _)| k.clone())
+                    .collect()
+            })
+            .unwrap_or_default(),
+        Err(e) => {
+            say(&format!("reading bucket {bucket} to see whether it books overrun failed ({e}); settling the old way"));
+            Default::default()
+        }
+    }
+}
+
+/// After a commit past the hold was refused 409 with `refused` per
+/// dimension: the commit to try once more, `want` less what was refused
+/// (never below what the hold covers), and of what was refused, the part
+/// on a dimension that books overrun (past its `raOverrunLimit`: recorded
+/// in the commit's metadata, never consumed) and the rest (consumed in the
+/// class, as before). `None` when no refused dimension books overrun: the
+/// caller settles the old way.
+pub fn past_overrun_limit(
+    want: &Amounts,
+    within: &Amounts,
+    refused: &Amounts,
+    overruns: &std::collections::BTreeSet<String>,
+) -> Option<(Amounts, Amounts, Amounts)> {
+    if !refused.keys().any(|k| overruns.contains(k)) {
+        return None;
+    }
+    let mut retry = want.clone();
+    let mut unrecorded = Amounts::new();
+    let mut rest = Amounts::new();
+    for (k, r) in refused {
+        let Some(w) = retry.get_mut(k) else { continue };
+        let floor = within.get(k).copied().unwrap_or(0.0);
+        let cut = r.min(*w - floor).max(0.0);
+        *w -= cut;
+        if cut > 1e-9 {
+            if overruns.contains(k) {
+                unrecorded.insert(k.clone(), cut);
+            } else {
+                rest.insert(k.clone(), cut);
+            }
+        }
+    }
+    Some((retry, unrecorded, rest))
+}
+
 /// Commit `want` on hold `h`, falling back as `plan` says. Returns what the
 /// commit said (or why it failed) and what is left to consume in the class.
-fn commit_hold(client: &Client, path: &str, h: &Hold, want: &Amounts, meta: &Value) -> (Result<String, CliError>, Amounts) {
-    let post = |a: &Amounts| client.post(&format!("{path}/commit"), &json!({ "crqAmounts": amounts_json(a), "crqMetadata": meta }));
+///
+/// A buckette-core with overrun takes the whole
+/// use in that first commit on a dimension with `raOverrunLimit`: what the
+/// line leaves is booked as overrun (`coOverrun`), and nothing is consumed.
+/// Past the overrun limit it answers 409 with how much less to commit;
+/// when the bucket shows a refused dimension carrying `raOverrunLimit`,
+/// that is such a core, and the hold is committed once more with that much
+/// less, the refused part named in the commit's metadata
+/// (`pastOverrunLimit`) and said. Any other refusal (an older core, a
+/// dimension that does not overrun) settles the old way: commit the hold,
+/// consume the rest under `<tx>:excess`.
+fn commit_hold(client: &Client, bucket: &str, path: &str, h: &Hold, want: &Amounts, meta: &Value) -> (Result<String, CliError>, Amounts) {
+    let post_with = |a: &Amounts, meta: &Value| {
+        client.post(&format!("{path}/commit"), &json!({ "crqAmounts": amounts_json(a), "crqMetadata": meta }))
+    };
+    let post = |a: &Amounts| post_with(a, meta);
     let (within, past) = split_at_hold(want, &h.amounts);
     let mut moved = Amounts::new();
     if !past.is_empty() {
@@ -993,12 +1085,42 @@ fn commit_hold(client: &Client, path: &str, h: &Hold, want: &Amounts, meta: &Val
                 )
             }
             Err(CliError::Api(m)) if past_hold_refused(&m) => {
-                say(&format!(
-                    "the commit of {} past hold {} was refused ({m}); committing the hold and consuming the rest in the class",
-                    amounts_json(&past),
-                    h.id
-                ));
-                moved = past;
+                let overrun = refused_by(&m).and_then(|refused| {
+                    past_overrun_limit(want, &within, &refused, &overrun_dimensions(client, bucket))
+                });
+                if let Some((retry, unrecorded, rest)) = overrun {
+                    let mut meta2 = meta.clone();
+                    if let Some(o) = meta2.as_object_mut() {
+                        o.insert("pastOverrunLimit".into(), amounts_json(&unrecorded));
+                    }
+                    say(&format!(
+                        "the commit of {} on {} went past the overrun limit by {}; committing {} (that part is named in the commit's metadata as pastOverrunLimit, not booked)",
+                        amounts_json(want),
+                        h.id,
+                        amounts_json(&unrecorded),
+                        amounts_json(&retry)
+                    ));
+                    match post_with(&retry, &meta2) {
+                        Ok(o) => {
+                            return (
+                                Ok(format!("committed {} of {}: {}", amounts_json(&retry), h.id, overage_note(&o))),
+                                rest,
+                            )
+                        }
+                        Err(CliError::Api(m2)) if past_hold_refused(&m2) => {
+                            say(&format!("that commit was refused too ({m2}); committing the hold and consuming the rest in the class"));
+                            moved = past;
+                        }
+                        Err(e) => return (Err(e), past),
+                    }
+                } else {
+                    say(&format!(
+                        "the commit of {} past hold {} was refused ({m}); committing the hold and consuming the rest in the class",
+                        amounts_json(&past),
+                        h.id
+                    ));
+                    moved = past;
+                }
             }
             // Not answered: the hold lapses at its expiry, so book the part
             // past it as before; the failure is said by the caller.
@@ -1074,7 +1196,7 @@ fn settle(client: &Client, s: &Settings, tx: &str, holds: &[Hold], children: &BT
                 .post(&format!("{path}/commit"), &json!({ "crqMetadata": meta }))
                 .map(|o| format!("committed {} in full: {}", h.id, overage_note(&o))),
             Settle::Commit(a) => {
-                let (result, moved) = commit_hold(client, &path, h, a, &meta);
+                let (result, moved) = commit_hold(client, &s.bucket, &path, h, a, &meta);
                 for (k, v) in moved {
                     *excess.entry(k).or_default() += v;
                 }
@@ -1178,10 +1300,16 @@ fn settle_upstream(sock: &std::path::Path, s: &Settings, tx: &str, holds: &[Hold
 }
 
 fn overage_note(o: &Value) -> String {
-    match o.get("coOverage").filter(|v| !v.is_null() && v.as_object().is_some_and(|m| !m.is_empty())) {
-        Some(ov) => format!("remaining {}, overage {ov}", o.get("coRemaining").unwrap_or(&Value::Null)),
-        None => format!("remaining {}", o.get("coRemaining").unwrap_or(&Value::Null)),
+    let figure = |k: &str| o.get(k).filter(|v| v.as_object().is_some_and(|m| !m.is_empty()));
+    let mut note = format!("remaining {}", o.get("coRemaining").unwrap_or(&Value::Null));
+    if let Some(ov) = figure("coOverage") {
+        note.push_str(&format!(", overage {ov}"));
     }
+    // Used past the line, recorded and never charged (a core with overrun).
+    if let Some(or) = figure("coOverrun") {
+        note.push_str(&format!(", overrun {or} (recorded, not charged)"));
+    }
+    note
 }
 
 // ─── signals ─────────────────────────────────────────────────────────────────
@@ -1600,6 +1728,99 @@ mod tests {
         assert_eq!(lines[6].0, format!("POST /buckets/{BUCKET}/consume"));
         assert_eq!(lines[6].1["crAmounts"], json!({"usd": 1}));
         assert_eq!(lines[6].1["crIdempotencyKey"], "pace:h:s1:excess");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_409_names_how_much_less_to_commit() {
+        let m = r#"HTTP 409: {"errCode":"insufficient_resources","errMessage":"Insufficient resources","errDetails":{"usd":5}}"#;
+        assert_eq!(refused_by(m), Some(a(&[("usd", 5.0)])));
+        assert_eq!(refused_by(r#"HTTP 400: {"errCode":"invalid_operation","errMessage":"commit amount exceeds held amount for: usd"}"#), None);
+        assert_eq!(refused_by(r#"HTTP 409: {"errCode":"insufficient_resources","errDetails":null}"#), None);
+    }
+
+    #[test]
+    fn past_the_overrun_limit_commits_less_and_consumes_only_what_does_not_overrun() {
+        let overruns: std::collections::BTreeSet<String> = ["usd".to_string()].into();
+        let want = a(&[("usd", 80.0), ("tok", 9.0)]);
+        let within = a(&[("usd", 30.0), ("tok", 5.0)]);
+        // usd is 5 past its overrun limit, tok (no overrun) 2 past its line.
+        let (retry, unrecorded, rest) =
+            past_overrun_limit(&want, &within, &a(&[("usd", 5.0), ("tok", 2.0)]), &overruns).unwrap();
+        assert_eq!(retry, a(&[("usd", 75.0), ("tok", 7.0)]));
+        assert_eq!(unrecorded, a(&[("usd", 5.0)]));
+        assert_eq!(rest, a(&[("tok", 2.0)]));
+        // Never below the hold.
+        let (retry, _, _) = past_overrun_limit(&want, &within, &a(&[("usd", 500.0)]), &overruns).unwrap();
+        assert_eq!(retry["usd"], 30.0);
+        // No refused dimension overruns: the old way.
+        assert!(past_overrun_limit(&want, &within, &a(&[("tok", 2.0)]), &overruns).is_none());
+        assert!(past_overrun_limit(&want, &within, &a(&[("usd", 5.0)]), &Default::default()).is_none());
+    }
+
+    fn one_hold(core: String, used: &str, dir: &std::path::Path) -> Settings {
+        let script = format!("echo '{{\"usd\": {used}}}' > \"$BUCKETTE_PACE_USAGE_FILE\"");
+        settings(core, Some(dir.join("u.json")), &["sh", "-c", &script])
+    }
+
+    #[test]
+    fn a_core_with_overrun_settles_in_one_commit() {
+        let overrun = r#"{"tag": "ConsumeSuccess", "coConsumed": {"usd": 35}, "coRemaining": {"usd": 5}, "coOverage": null, "coOverrun": {"usd": 20}}"#;
+        let (core, seen) = scripted_core(vec![(200, reserved(json!({"usd": 30}))), (200, overrun.into())]);
+        let dir = std::env::temp_dir().join(format!("pace-overrun-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(run(&one_hold(core, "55", &dir)).unwrap(), 0);
+        let _ = next(&seen);
+        let (line, b) = next(&seen);
+        assert_eq!(line, format!("POST /buckets/{BUCKET}/reservations/{RID}/commit"));
+        assert_eq!(b["crqAmounts"], json!({"usd": 55}));
+        assert!(seen.recv_timeout(Duration::from_millis(300)).is_err(), "no consume after a commit that booked overrun");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn past_the_overrun_limit_commits_once_more_with_less_and_consumes_nothing() {
+        let refused = r#"{"errCode":"insufficient_resources","errMessage":"Insufficient resources","errDetails":{"usd":5}}"#;
+        let bucket = json!({"bucketResources": {"usd": {"raCurrent": 40, "raReserved": 30, "raMode": "MeteredOverage", "raOverageLimit": 20, "raOverrunLimit": 20}}});
+        let (core, seen) = scripted_core(vec![
+            (200, reserved(json!({"usd": 30}))),
+            (409, refused.into()),
+            (200, bucket.to_string()),
+            (200, CONSUMED.into()),
+        ]);
+        let dir = std::env::temp_dir().join(format!("pace-past-limit-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(run(&one_hold(core, "60", &dir)).unwrap(), 0);
+        let lines: Vec<(String, Value)> = (0..4).map(|_| next(&seen)).collect();
+        assert_eq!(lines[1].1["crqAmounts"], json!({"usd": 60}));
+        assert_eq!(lines[2].0, format!("GET /buckets/{BUCKET}"));
+        assert_eq!(lines[3].0, format!("POST /buckets/{BUCKET}/reservations/{RID}/commit"));
+        assert_eq!(lines[3].1["crqAmounts"], json!({"usd": 55}));
+        assert_eq!(lines[3].1["crqMetadata"]["pastOverrunLimit"], json!({"usd": 5}));
+        assert!(seen.recv_timeout(Duration::from_millis(300)).is_err(), "no <tx>:excess consume");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_409_on_a_dimension_without_overrun_settles_the_old_way() {
+        let refused = r#"{"errCode":"insufficient_resources","errMessage":"Insufficient resources","errDetails":{"usd":25}}"#;
+        let bucket = json!({"bucketResources": {"usd": {"raCurrent": 40, "raReserved": 30, "raMode": "MeteredOverage", "raOverageLimit": 20}}});
+        let (core, seen) = scripted_core(vec![
+            (200, reserved(json!({"usd": 30}))),
+            (409, refused.into()),
+            (200, bucket.to_string()),
+            (200, CONSUMED.into()),
+            (200, CONSUMED.into()),
+        ]);
+        let dir = std::env::temp_dir().join(format!("pace-no-overrun-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(run(&one_hold(core, "55", &dir)).unwrap(), 0);
+        let lines: Vec<(String, Value)> = (0..5).map(|_| next(&seen)).collect();
+        assert_eq!(lines[2].0, format!("GET /buckets/{BUCKET}"));
+        assert_eq!(lines[3].1["crqAmounts"], json!({"usd": 30}));
+        assert_eq!(lines[4].0, format!("POST /buckets/{BUCKET}/consume"));
+        assert_eq!(lines[4].1["crAmounts"], json!({"usd": 25}));
+        assert_eq!(lines[4].1["crIdempotencyKey"], "pace:h:s1:excess");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

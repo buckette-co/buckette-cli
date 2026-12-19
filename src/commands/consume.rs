@@ -73,9 +73,21 @@ pub fn execute(
 
 /// Builds `ConsumeMode`'s JSON from `--mode` and its
 /// mode-specific flags. Defaults to `Strict`, matching this command's
-/// pre-`--mode` behavior exactly.
+/// pre-`--mode` behavior exactly. Shared by consume, reserve and
+/// claim-reservation create, so the async callback flags work on all three.
 pub fn parse_mode(args: &HashMap<String, String>) -> Result<Value, CliError> {
-    match args::value(args, "mode").unwrap_or("strict") {
+    let mode = args::value(args, "mode").unwrap_or("strict");
+    if mode != "async" {
+        if let Some(flag) = ["callback-url", "callback-secret", "callback-metadata"]
+            .into_iter()
+            .find(|f| args::value(args, f).is_some())
+        {
+            return Err(CliError::Usage(format!(
+                "--{flag} only applies with --mode async (a per-request callback fires when a pending intent resolves)"
+            )));
+        }
+    }
+    match mode {
         "strict" => Ok(json!({ "tag": "Strict" })),
         "partial" => Ok(json!({ "tag": "Partial" })),
         "wait" => {
@@ -96,20 +108,50 @@ pub fn parse_mode(args: &HashMap<String, String>) -> Result<Value, CliError> {
                 Some("false") => false,
                 Some(_) => return Err(CliError::Usage("--auto-consume must be true or false".into())),
             };
+            let (url, secret, metadata) = callback(args)?;
             Ok(json!({
                 "tag": "Async",
                 "contents": {
                     "acMaxDelaySecs": timeout,
                     "acAutoConsume": auto_consume,
-                    "acCallbackUrl": null,
-                    "acCallbackSecret": null,
-                    "acCallbackMetadata": null,
+                    "acCallbackUrl": url,
+                    "acCallbackSecret": secret,
+                    "acCallbackMetadata": metadata,
                 },
             }))
         }
         other => Err(CliError::Usage(format!(
             "--mode must be one of strict, partial, wait, async (got '{other}')"
         ))),
+    }
+}
+
+/// The per-request callback of an async consume (`acCallbackUrl`,
+/// `acCallbackSecret`, `acCallbackMetadata`), from `--callback-url`,
+/// `--callback-secret` and `--callback-metadata` (JSON). A secret or
+/// metadata without a URL is refused rather than dropped. The URL's host
+/// must be on the tenant's callback allowlist and covered by a verified
+/// destination; buckette-core checks that and refuses the whole call
+/// otherwise.
+fn callback(args: &HashMap<String, String>) -> Result<(Value, Value, Value), CliError> {
+    let url = args::value(args, "callback-url");
+    let secret = args::value(args, "callback-secret");
+    let metadata = match args::value(args, "callback-metadata") {
+        Some(raw) => Some(
+            serde_json::from_str::<Value>(raw)
+                .map_err(|e| CliError::Usage(format!("--callback-metadata must be valid JSON: {e}")))?,
+        ),
+        None => None,
+    };
+    match url {
+        None if secret.is_some() => Err(CliError::Usage("--callback-secret needs --callback-url".into())),
+        None if metadata.is_some() => Err(CliError::Usage("--callback-metadata needs --callback-url".into())),
+        None => Ok((Value::Null, Value::Null, Value::Null)),
+        Some(u) => Ok((
+            Value::String(u.to_string()),
+            secret.map(|s| Value::String(s.to_string())).unwrap_or(Value::Null),
+            metadata.unwrap_or(Value::Null),
+        )),
     }
 }
 
@@ -145,7 +187,7 @@ pub fn format_outcome(bucket_id: &str, outcome: &Value) -> String {
     let tag = outcome.get("tag").and_then(Value::as_str).unwrap_or("?");
     match tag {
         "ConsumeSuccess" => format!(
-            "bucket {bucket_id}: consumed\n  consumed: {}\n  remaining: {}{}{}",
+            "bucket {bucket_id}: consumed\n  consumed: {}\n  remaining: {}{}{}{}",
             outcome.get("coConsumed").unwrap_or(&Value::Null),
             outcome.get("coRemaining").unwrap_or(&Value::Null),
             // The part that took a MeteredOverage balance below zero; absent
@@ -154,6 +196,14 @@ pub fn format_outcome(bucket_id: &str, outcome: &Value) -> String {
                 .get("coOverage")
                 .filter(|v| !v.is_null())
                 .map(|o| format!("\n  overage: {o}"))
+                .unwrap_or_default(),
+            // A commit of a hold past the line of a dimension with
+            // raOverrunLimit: recorded as used, never charged, so what was
+            // used is consumed + overrun. Absent when there was none.
+            outcome
+                .get("coOverrun")
+                .filter(|v| v.as_object().is_some_and(|m| !m.is_empty()))
+                .map(|o| format!("\n  overrun: {o} (used past the line: recorded, not charged)"))
                 .unwrap_or_default(),
             // Present only when the consume carried a nonce (`--nonce`).
             crate::commands::receipt::receipt_of(outcome)
@@ -262,6 +312,42 @@ mod tests {
         });
         assert_eq!(format_eta(Some(&eta)), "eta: never (ExceedsMaximum)");
         assert_eq!(format_eta(None), "eta: not reported by this server");
+    }
+
+    fn flags(pairs: &[(&str, &str)]) -> HashMap<String, String> {
+        pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+    }
+
+    #[test]
+    fn async_mode_carries_the_callback() {
+        let m = parse_mode(&flags(&[
+            ("mode", "async"),
+            ("async-timeout", "60"),
+            ("callback-url", "https://svc.example.com/resume/1"),
+            ("callback-secret", "s3"),
+            ("callback-metadata", r#"{"task":1}"#),
+        ]))
+        .unwrap();
+        let c = &m["contents"];
+        assert_eq!(c["acCallbackUrl"], json!("https://svc.example.com/resume/1"));
+        assert_eq!(c["acCallbackSecret"], json!("s3"));
+        assert_eq!(c["acCallbackMetadata"], json!({"task": 1}));
+        let m = parse_mode(&flags(&[("mode", "async"), ("async-timeout", "60")])).unwrap();
+        assert_eq!(m["contents"]["acCallbackUrl"], Value::Null);
+    }
+
+    #[test]
+    fn callback_flags_are_refused_where_they_would_be_dropped() {
+        assert!(parse_mode(&flags(&[("callback-url", "https://svc.example.com/x")])).is_err());
+        assert!(parse_mode(&flags(&[("mode", "wait"), ("timeout", "5"), ("callback-url", "https://x.example.com")])).is_err());
+        assert!(parse_mode(&flags(&[("mode", "async"), ("async-timeout", "60"), ("callback-secret", "s")])).is_err());
+        assert!(parse_mode(&flags(&[
+            ("mode", "async"),
+            ("async-timeout", "60"),
+            ("callback-url", "https://x.example.com"),
+            ("callback-metadata", "not json"),
+        ]))
+        .is_err());
     }
 }
 
@@ -372,5 +458,20 @@ mod receipt_tests {
         let (_, body) = seen.recv().unwrap();
         assert!(serde_json::from_str::<Value>(&body).unwrap()["crNonce"].is_null());
         assert!(!format_outcome(&id, &outcome).contains("receipt"));
+    }
+}
+
+#[cfg(test)]
+mod overrun_tests {
+    use super::format_outcome;
+    use serde_json::json;
+
+    #[test]
+    fn a_commit_that_booked_overrun_says_so() {
+        let o = json!({"tag": "ConsumeSuccess", "coConsumed": {"usd": 35}, "coRemaining": {"usd": 5}, "coOverrun": {"usd": 20}});
+        let text = format_outcome("b", &o);
+        assert!(text.contains("\n  overrun: {\"usd\":20} (used past the line: recorded, not charged)"), "{text}");
+        let none = json!({"tag": "ConsumeSuccess", "coConsumed": {"usd": 3}, "coRemaining": {"usd": 7}});
+        assert!(!format_outcome("b", &none).contains("overrun"));
     }
 }

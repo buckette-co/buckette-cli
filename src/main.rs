@@ -31,6 +31,10 @@ fn dispatch(argv: Vec<String>) -> Result<(), CliError> {
     match argv[0].as_str() {
         // `--help` / `-h` / `help` is the first thing a person or agent types.
         "--help" | "-h" => commands::help::run(&HashMap::new()),
+        "--version" | "-V" | "version" => {
+            println!("{}", version());
+            Ok(())
+        }
         "describe" => {
             println!("{}", describe::describe_json());
             Ok(())
@@ -98,9 +102,21 @@ fn dispatch(argv: Vec<String>) -> Result<(), CliError> {
     }
 }
 
+/// `buckette-cli <version>`, plus the git revision it was built from when
+/// the build could read one (`build.rs`; a build from the crates.io
+/// package has none, and says only the version).
+pub fn version() -> String {
+    let name = env!("CARGO_PKG_NAME");
+    let v = env!("CARGO_PKG_VERSION");
+    match option_env!("BUCKETTE_CLI_GIT_REV") {
+        Some(rev) if !rev.is_empty() => format!("{name} {v} ({rev})"),
+        _ => format!("{name} {v}"),
+    }
+}
+
 fn run_command(flags: HashMap<String, String>) -> Result<(), CliError> {
     let command = args::value(&flags, "command")
-        .ok_or_else(|| CliError::Usage("missing --command (one of: status, tree, list, history, periods, breakdown, claim-value, labels, class-floors, replenishment-dry-run, consume, reserve, reservations, commit, release, refresh, grow, check, eta, claim-reservation, drain, freeze, unfreeze, archive, delete, metadata, limits, dimension, replenish, replenish-schedule, threshold, topup, depletion-warning, pacing-curve, split, delegate, auction, bid, pack, attribution, columns, verify-receipt, config, listen, help)".into()))?
+        .ok_or_else(|| CliError::Usage("missing --command (one of: status, tree, list, history, periods, breakdown, claim-value, labels, class-floors, replenishment-dry-run, create, consume, reserve, reservations, commit, release, refresh, grow, check, eta, claim-reservation, drain, freeze, unfreeze, archive, delete, metadata, limits, dimension, replenish, replenish-schedule, threshold, topup, depletion-warning, pacing-curve, split, delegate, auction, bid, pack, attribution, columns, verify-receipt, config, listen, help)".into()))?
         .to_string();
 
     match command.as_str() {
@@ -135,6 +151,7 @@ fn run_command(flags: HashMap<String, String>) -> Result<(), CliError> {
         "labels" => commands::labels::run(&client, &flags),
         "class-floors" => commands::class_floors::run(&client, &flags, resolved.bucket_id),
         "replenishment-dry-run" => commands::replenishment_dry_run::run(&client, &flags, resolved.bucket_id),
+        "create" => commands::create::run(&client, &flags),
         "consume" => commands::consume::run(&client, &flags, resolved.bucket_id),
         "drain" => commands::drain::run(&client, &flags, resolved.bucket_id),
         "metadata" => commands::metadata::run(&client, &flags, resolved.bucket_id),
@@ -159,7 +176,7 @@ fn run_command(flags: HashMap<String, String>) -> Result<(), CliError> {
             commands::reservations::run(c, &client, &flags, resolved.bucket_id)
         }
         other => Err(CliError::Usage(format!(
-            "unknown command '{other}' (one of: status, tree, list, history, periods, breakdown, claim-value, labels, class-floors, replenishment-dry-run, consume, reserve, reservations, commit, release, refresh, grow, check, eta, claim-reservation, drain, freeze, unfreeze, archive, delete, metadata, limits, dimension, replenish, replenish-schedule, threshold, topup, depletion-warning, pacing-curve, split, delegate, auction, bid, pack, attribution, columns, verify-receipt, config, listen, help)"
+            "unknown command '{other}' (one of: status, tree, list, history, periods, breakdown, claim-value, labels, class-floors, replenishment-dry-run, create, consume, reserve, reservations, commit, release, refresh, grow, check, eta, claim-reservation, drain, freeze, unfreeze, archive, delete, metadata, limits, dimension, replenish, replenish-schedule, threshold, topup, depletion-warning, pacing-curve, split, delegate, auction, bid, pack, attribution, columns, verify-receipt, config, listen, help)"
         ))),
     }
 }

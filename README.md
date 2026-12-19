@@ -41,11 +41,41 @@ its admin key once, when the tenant is created. On a self-hosted instance,
 ask its operator.
 
 ```sh
+buckette-cli --version               # the version, and the git revision of a source build
 buckette-cli config init --api-key bk_xxxxxxxx --base-url https://<host>
 buckette-cli config check            # a live call that proves the key and host work
 buckette-cli list --roots-only       # find a bucket
 buckette-cli status --bucket-id <id> # its balance per dimension
 ```
+
+No bucket yet? Create a top-level one with the tenant's admin key; it
+prints the new bucket's id:
+
+```sh
+buckette-cli create --title "agent budget" --amounts tokens=100000 --unit tok
+buckette-cli consume --bucket-id <id> --dimension tokens --amount 500
+```
+
+`create --parent-id <id>` makes a child of an existing bucket instead, and
+`split` carves a child out of a bucket's balance.
+
+An async consume waits for the balance instead of failing, and can call a
+URL of yours once it is settled:
+
+```sh
+buckette-cli consume --bucket-id <id> --dimension tokens --amount 500 \
+  --mode async --async-timeout 3600 \
+  --callback-url https://svc.example.com/tasks/42/resume --callback-secret <s>
+```
+
+The callback's host must be on the tenant's callback allowlist and covered
+by a verified destination (`help --topic consume`).
+
+`listen` drains a notifier channel. With a hosted tenant, the Console's
+Firehose page sets up the channel and shows the `buckette-cli listen
+--channel-id ... --channel-token ... --notifier-url ...` command to run.
+`listen --acquire` creates a channel itself and needs the notifier's admin
+secret (`--admin-secret`), so it is for a notifier you run yourself.
 
 `buckette-cli help` lists every command, and `buckette-cli help --topic
 <name>` explains one (`quickstart`, `config`, `config-file`, `mcp`,
@@ -96,6 +126,11 @@ An API key is never read from the environment and never printed.
 - Every buckette-core instance documents its own API: `GET <host>/help`,
   `GET <host>/help/<topic>`, `GET <host>/openapi.json`, and
   `GET <host>/docs/llm.md`, a guide written for an LLM or an integrator.
+
+## Contributing
+
+This repository is where buckette-cli is developed. Issues and pull
+requests are welcome here; run `cargo test` before opening one.
 
 ## Licence
 

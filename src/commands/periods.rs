@@ -96,7 +96,7 @@ fn dimension_line(d: &Value) -> String {
     }
     let disc = d.get("dpDiscarded").map(Value::to_string).unwrap_or_else(|| "{}".to_string());
     parts.push(format!("discarded={disc}"));
-    parts.push(overage_text(d, "dpOverage", "dpForgiven"));
+    parts.push(overage_text(d, "dpOverage", "dpForgiven", "dpOverrun"));
     parts.retain(|p| !p.is_empty());
     let mut line = parts.join(" ");
     line.push_str(&classes_text(d.get("dpClasses"), d.get("dpUnclassed"), "dpClasses"));
@@ -111,8 +111,13 @@ fn classes_text(classes: Option<&Value>, unclassed: Option<&Value>, _what: &str)
         return String::new();
     };
     let one = |name: &str, f: &Value| {
+        // A class's overrun only when it has one, so other classes read as before.
+        let overrun = match f.get("cfOverrun").and_then(Value::as_f64) {
+            Some(o) if o != 0.0 => format!(" overrun={}", n(f, "cfOverrun")),
+            _ => String::new(),
+        };
         format!(
-            "{name}[consumed={} shortfall={} shortfall-unkeyed={}]",
+            "{name}[consumed={} shortfall={} shortfall-unkeyed={}{overrun}]",
             n(f, "cfConsumed"), n(f, "cfShortfall"), n(f, "cfShortfallUnkeyed"),
         )
     };
@@ -124,14 +129,20 @@ fn classes_text(classes: Option<&Value>, unclassed: Option<&Value>, _what: &str)
 }
 
 /// A MeteredOverage dimension's figures: `overage=` (the part of consumed
-/// that went below zero) and `forgiven=` (debt a reset wrote off). Empty when
-/// both are zero or absent, so other dimensions read as before.
-fn overage_text(d: &Value, overage: &str, forgiven: &str) -> String {
+/// that went below zero) and `forgiven=` (debt a reset wrote off), then
+/// `overrun=` (used past the line by a commit, recorded and never charged:
+/// not a part of consumed, so used = consumed + overrun). Each pair is
+/// empty when zero or absent, so other dimensions read as before.
+fn overage_text(d: &Value, overage: &str, forgiven: &str, overrun: &str) -> String {
     let num = |k: &str| d.get(k).and_then(Value::as_f64).unwrap_or(0.0);
-    if num(overage) == 0.0 && num(forgiven) == 0.0 {
-        return String::new();
+    let mut parts = Vec::new();
+    if num(overage) != 0.0 || num(forgiven) != 0.0 {
+        parts.push(format!("overage={} forgiven={}", n(d, overage), n(d, forgiven)));
     }
-    format!("overage={} forgiven={}", n(d, overage), n(d, forgiven))
+    if num(overrun) != 0.0 {
+        parts.push(format!("overrun={}", n(d, overrun)));
+    }
+    parts.join(" ")
 }
 
 fn window_text(client: &Client, args: &HashMap<String, String>) -> Result<String, CliError> {
@@ -180,7 +191,7 @@ fn window_text(client: &Client, args: &HashMap<String, String>) -> Result<String
         ));
         for (label, key) in [("own", "lrOwn"), ("subtree", "lrSubtree")] {
             if let Some(f) = r.get(key) {
-                let ov = overage_text(f, "lfOverage", "lfForgiven");
+                let ov = overage_text(f, "lfOverage", "lfForgiven", "lfOverrun");
                 lines.push(format!(
                     "  {label}: credited={} consumed={} shortfall={} shortfall-unkeyed={} discarded={}{}",
                     n(f, "lfCredited"), n(f, "lfConsumed"), n(f, "lfShortfall"), n(f, "lfShortfallUnkeyed"),
@@ -219,5 +230,19 @@ mod tests {
         assert_eq!(dimension_line(&plain), "consumed=5 discarded={}");
         let metered = json!({ "dpConsumed": 50, "dpDiscarded": {}, "dpOverage": 30, "dpForgiven": 0 });
         assert_eq!(dimension_line(&metered), "consumed=50 discarded={} overage=30 forgiven=0");
+    }
+
+    #[test]
+    fn overrun_is_shown_beside_consumed_and_per_class() {
+        let d = json!({
+            "dpConsumed": 35, "dpDiscarded": {}, "dpOverage": 20, "dpForgiven": 0, "dpOverrun": 20,
+            "dpClasses": {"batch": {"cfConsumed": 35, "cfShortfall": 0, "cfShortfallUnkeyed": 0, "cfOverrun": 20}},
+        });
+        assert_eq!(
+            dimension_line(&d),
+            "consumed=35 discarded={} overage=20 forgiven=0 overrun=20 classes: batch[consumed=35 shortfall=0 shortfall-unkeyed=0 overrun=20]"
+        );
+        let only = json!({ "dpConsumed": 1, "dpDiscarded": {}, "dpOverrun": 2 });
+        assert_eq!(dimension_line(&only), "consumed=1 discarded={} overrun=2");
     }
 }

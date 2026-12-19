@@ -1,5 +1,6 @@
 use crate::api::Client;
 use crate::args;
+use crate::commands::metadata::reserved_key;
 use crate::error::CliError;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -74,7 +75,9 @@ pub fn execute(client: &Client, args: &HashMap<String, String>, bucket_id: Optio
         None => Value::Null,
     };
 
-    let body = json!({
+    let metadata = link_metadata(args::value(args, "link-url"), args::value(args, "link-label"))?;
+
+    let mut body = json!({
         "cakreName": name,
         "cakreScopes": scopes,
         "cakreExpiresAt": expires_at,
@@ -84,7 +87,41 @@ pub fn execute(client: &Client, args: &HashMap<String, String>, bucket_id: Optio
         "cakreBucketId": single,
         "cakreBucketIds": several,
     });
+    // Only sent when there is something to say, so a core from before key
+    // metadata still takes the request.
+    if let Some(m) = metadata {
+        body["cakreMetadata"] = m;
+    }
     client.post("/api-keys", &body)
+}
+
+/// `--link-url` / `--link-label` -> the new key's metadata
+/// (`buckette/link-url`, `buckette/link-label`): the Console links the
+/// key's row to that page.
+/// The URL must be http(s), the way the Console reads it; a label alone is
+/// refused rather than dropped.
+pub fn link_metadata(url: Option<&str>, label: Option<&str>) -> Result<Option<Value>, CliError> {
+    let url = url.map(str::trim).filter(|u| !u.is_empty());
+    let label = label.map(str::trim).filter(|l| !l.is_empty());
+    match (url, label) {
+        (None, None) => Ok(None),
+        (None, Some(_)) => Err(CliError::Usage("--link-label needs --link-url".into())),
+        (Some(u), label) => {
+            let lower = u.to_ascii_lowercase();
+            let rest = lower.strip_prefix("https://").or_else(|| lower.strip_prefix("http://"));
+            if rest.map_or(true, str::is_empty) || u.contains(' ') {
+                return Err(CliError::Usage(format!(
+                    "--link-url must be a full http:// or https:// address, got '{u}'"
+                )));
+            }
+            let mut m = serde_json::Map::new();
+            m.insert(reserved_key("link-url"), json!(u));
+            if let Some(l) = label {
+                m.insert(reserved_key("link-label"), json!(l));
+            }
+            Ok(Some(Value::Object(m)))
+        }
+    }
 }
 
 /// Same rendering `run` prints, shared with `commands::mcp`'s `delegate`
@@ -134,5 +171,29 @@ mod tests {
         assert_eq!(body["cakreBucketId"], json!("p"));
         assert!(body["cakreBucketIds"].is_null());
         assert!(format_result(&json!({"cakrBucketIds": ["a", "b"]})).contains("scoped to buckets: a, b"));
+        // No link: no metadata field at all.
+        assert!(body.get("cakreMetadata").is_none());
+    }
+
+    #[test]
+    fn a_link_goes_in_the_new_keys_metadata() {
+        let (core, seen) = r::fake_core(vec![("POST", "/api-keys".to_string(), 201, "{}".to_string())], 1);
+        let client = Client::new(core, "k".into());
+        execute(
+            &client,
+            &flags(&[("name", "n"), ("scopes", "read"), ("link-url", " https://robots.example.com/r/42 "), ("link-label", "Robot 42")]),
+            None,
+        )
+        .unwrap();
+        let body: Value = serde_json::from_str(&seen.recv().unwrap().1).unwrap();
+        assert_eq!(
+            body["cakreMetadata"],
+            json!({"buckette/link-url": "https://robots.example.com/r/42", "buckette/link-label": "Robot 42"})
+        );
+        assert_eq!(link_metadata(Some("http://x.example"), None).unwrap(), Some(json!({"buckette/link-url": "http://x.example"})));
+        assert!(link_metadata(Some("javascript:alert(1)"), None).is_err());
+        assert!(link_metadata(Some("https://"), None).is_err());
+        assert!(link_metadata(None, Some("label")).is_err());
+        assert_eq!(link_metadata(Some(" "), None).unwrap(), None);
     }
 }

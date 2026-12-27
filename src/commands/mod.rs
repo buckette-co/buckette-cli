@@ -30,6 +30,7 @@ pub mod receipt;
 pub mod replenish;
 pub mod replenish_schedule;
 pub mod replenishment_dry_run;
+pub mod report_time;
 pub mod reservations;
 pub mod split;
 pub mod status;

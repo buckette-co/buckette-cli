@@ -243,6 +243,9 @@ pub fn context_label(name: Option<&str>) -> String {
 pub struct Resolved {
     pub api_key: String,
     pub base_url: String,
+    /// Whether `base_url` is the local default because neither a flag nor
+    /// the context named one.
+    pub base_url_defaulted: bool,
     pub bucket_id: Option<String>,
     /// Which config file, if any, contributed to this resolution — for
     /// `config check` to report, so precedence issues are diagnosable instead
@@ -469,14 +472,16 @@ pub fn resolve(args: &HashMap<String, String>) -> Result<Resolved, CliError> {
 
     let base_url = args::value(args, "base-url")
         .map(str::to_string)
-        .or(file_base_url)
-        .unwrap_or_else(|| "http://localhost:8080".to_string());
+        .or(file_base_url);
+    let base_url_defaulted = base_url.is_none();
+    let base_url = base_url.unwrap_or_else(|| "http://localhost:8080".to_string());
 
     let bucket_id = args::value(args, "bucket-id").map(str::to_string).or(file_bucket_id);
 
     Ok(Resolved {
         api_key,
         base_url,
+        base_url_defaulted,
         bucket_id,
         file_source,
         context,

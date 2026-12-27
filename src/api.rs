@@ -1,5 +1,6 @@
 use crate::error::CliError;
 use serde_json::Value;
+use std::time::Duration;
 
 pub struct Client {
     base_url: String,
@@ -82,6 +83,48 @@ impl Client {
         Self::handle(req.send_json(body.clone()))
     }
 
+    /// A `POST` that takes at most `timeout` and says, when it fails, what a
+    /// caller about to retry needs to know. One attempt; a redirect is not
+    /// followed (it would turn the `POST` into a `GET`).
+    pub fn post_within(&self, path: &str, body: &Value, timeout: Duration) -> Result<Value, PostFailure> {
+        let agent = ureq::AgentBuilder::new().timeout(timeout).redirects(0).build();
+        match self.auth(agent.post(&self.url(path))).send_json(body.clone()) {
+            Ok(r) if (200..300).contains(&r.status()) => r.into_json::<Value>().map_err(|e| PostFailure {
+                message: format!("unreadable answer: {e}"),
+                may_have_run: true,
+                retry: true,
+                retry_after: None,
+            }),
+            Ok(r) => Err(PostFailure {
+                message: format!(
+                    "HTTP {} (a redirect to {}; give the final address as the base URL)",
+                    r.status(),
+                    r.header("Location").unwrap_or("nowhere")
+                ),
+                may_have_run: false,
+                retry: false,
+                retry_after: None,
+            }),
+            Err(ureq::Error::Status(code, r)) => {
+                let retry_after = r.header("Retry-After").and_then(|v| v.trim().parse().ok()).map(Duration::from_secs);
+                let body = r.into_string().unwrap_or_default();
+                Err(PostFailure {
+                    message: format!("HTTP {code}: {body}"),
+                    // A 5xx may come from a proxy that lost the answer.
+                    may_have_run: code >= 500,
+                    retry: code >= 500 || code == 429,
+                    retry_after,
+                })
+            }
+            Err(ureq::Error::Transport(e)) => Err(PostFailure {
+                may_have_run: !matches!(e.kind(), ureq::ErrorKind::Dns | ureq::ErrorKind::ConnectionFailed),
+                retry: true,
+                retry_after: None,
+                message: format!("request failed: {e}"),
+            }),
+        }
+    }
+
     /// A `POST` with no body at all (a route whose body is optional, such as
     /// a claim reservation's commit: absent means everything held).
     pub fn post_empty(&self, path: &str) -> Result<Value, CliError> {
@@ -118,4 +161,17 @@ impl Client {
             Err(e) => Err(CliError::Api(format!("request failed: {e}"))),
         }
     }
+}
+
+/// Why `Client::post_within` has no answer to give.
+#[derive(Debug)]
+pub struct PostFailure {
+    pub message: String,
+    /// The server may have done what was asked: no answer was read, or an
+    /// error that something in front of it may have given.
+    pub may_have_run: bool,
+    /// The same request may succeed if sent again.
+    pub retry: bool,
+    /// The answer's `Retry-After`, when it is a number of seconds.
+    pub retry_after: Option<Duration>,
 }

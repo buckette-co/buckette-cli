@@ -426,7 +426,42 @@ mod signals {
     }
 }
 
-#[cfg(not(unix))]
+/// On Windows, Ctrl-C and Ctrl-Break go to every program of the console, the
+/// command included. This one lets them pass once the command has started,
+/// and stays to wait for it and report. Before that, they end it. (A handler
+/// is not inherited by the command; ignoring them would be.)
+#[cfg(windows)]
+mod signals {
+    type Handler = extern "system" fn(u32) -> i32;
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn SetConsoleCtrlHandler(handler: Option<Handler>, add: i32) -> i32;
+    }
+
+    const CTRL_C_EVENT: u32 = 0;
+    const CTRL_BREAK_EVENT: u32 = 1;
+
+    /// Nonzero: dealt with. The others (the console closed, the session
+    /// ended) end this process as they would.
+    extern "system" fn on_event(event: u32) -> i32 {
+        i32::from(event == CTRL_C_EVENT || event == CTRL_BREAK_EVENT)
+    }
+
+    pub fn catch() {}
+
+    pub fn forward_to(pid: i32) {
+        if pid != 0 {
+            // SAFETY: the handler is a function of this program that
+            // touches nothing.
+            unsafe {
+                SetConsoleCtrlHandler(Some(on_event), 1);
+            }
+        }
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
 mod signals {
     pub fn catch() {}
     pub fn forward_to(_pid: i32) {}

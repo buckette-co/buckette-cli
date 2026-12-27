@@ -297,7 +297,8 @@ pub(super) fn hostname() -> String {
             }
         }
     }
-    std::env::var("HOSTNAME").unwrap_or_else(|_| "unknown-host".into())
+    let name = if cfg!(windows) { "COMPUTERNAME" } else { "HOSTNAME" };
+    std::env::var(name).unwrap_or_else(|_| "unknown-host".into())
 }
 
 fn say(msg: &str) {

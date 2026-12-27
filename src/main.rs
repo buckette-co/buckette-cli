@@ -42,6 +42,9 @@ fn dispatch(argv: Vec<String>) -> Result<(), CliError> {
         // pace wraps another command (everything after `--`) and exits
         // with its status; its flags never fall back to a saved config.
         "pace" => commands::pace::main(&argv[1..]),
+        // report-time wraps a command the same way, after the fact: it only
+        // measures it.
+        "report-time" => commands::report_time::main(&argv[1..]),
         "mcp" => {
             let flags = args::parse_flags(&argv[1..]).map_err(CliError::Usage)?;
             commands::mcp::run(&flags)

@@ -40,6 +40,8 @@ Commands:
             create, commit, release
   pace      run a command inside a hold: reserve, refresh, grow, settle
             with the actual usage, exit with its status (pace topic)
+  report-time  run a command, record the seconds it took on a bucket, exit
+            with its status (report-time topic)
   drain     consume+freeze over a bucket subtree (destructive, see drain topic)
   freeze    stop a bucket from accepting consumption or replenishment
   unfreeze  resume a frozen bucket
@@ -92,7 +94,7 @@ operator. Once you have the host, GET <host>/docs/llm.md is the guide to
 the API behind this tool.
 
 Topics (run `help --topic <name>`):
-  quickstart, status, tree, list, history, periods, breakdown, claim-value, labels, class-floors, replenishment-dry-run, create, consume, reservations, claim-reservation, drain, freeze, unfreeze,
+  quickstart, status, tree, list, history, periods, breakdown, claim-value, labels, class-floors, replenishment-dry-run, create, consume, reservations, claim-reservation, pace, report-time, drain, freeze, unfreeze,
   archive, delete, metadata, limits, dimension, replenish, replenish-schedule, threshold, topup,
   depletion-warning, pacing-curve, split,
   delegate, auctions, pack, attribution, columns, receipts, listen, mcp, describe, run, status-lifecycle, error-handling,
@@ -596,6 +598,64 @@ released when the command exits and nothing is committed, so a slot
 bucket's balance never moves; it takes no --usage-file or --top-up.
 
 Everything pace says goes to stderr, prefixed `buckette pace:`.",
+
+        "report-time" => "\
+report-time -- run a command, then record how long it took on a bucket.
+
+  buckette-cli report-time --bucket-id <id> [--dimension seconds] \\
+    [--label <text>] [--class <class>] [--require-report] \\
+    [--base-url <url>] [--api-key-file <file>] -- <command> [args...]
+
+Runs the command as it is given (no shell), on this terminal's stdin, stdout
+and stderr, measures its wall time, and consumes that many seconds (to the
+millisecond) from --dimension, `seconds` unless given. Exits with the
+command's own status. What report-time says is one line on stderr, prefixed
+`buckette report-time:`.
+
+Make the bucket with a dimension in reporting mode, which measures and never
+refuses (its balance goes down from 0):
+
+  buckette-cli create --title \"CI time\" --amounts seconds=0 --unit s \\
+    --mode reporting --max none
+  buckette-cli report-time --bucket-id <id> --label tests -- make test
+  buckette-cli breakdown --bucket-id <id> --key command
+
+On a dimension with a limit (locking mode, or metered-overage with an
+overage line) buckette-core refuses a time larger than what is left, and
+then none of it is recorded: the line says by how much it was short, and the
+bucket counts a shortfall. To hold a budget before the command runs, and not
+run it when there is none, use `pace`.
+
+Recorded with the time (crMetadata): `command` (--label, else the program's
+file name; never its arguments, which may hold a secret), `exit_status`,
+`signal` when one ended it, `host`, and, in GitHub Actions, GitLab CI,
+CircleCI, Buildkite and Jenkins, `ci`, `ci_run` and `ci_job`. `breakdown
+--key` groups by any of them.
+
+Before the command runs: the key, the base URL, the bucket id and the
+options are checked, without calling buckette-core, and a mistake exits 1
+(3 for a missing or unreadable key) having run nothing. They come from the
+flags, else from a saved config, like consume's; a flag given with an empty
+value (a CI variable that is not set) is refused. --api-key-file reads the
+key from a file; --api-key also works, but other users of the machine can
+see it in the process list. The key needs the consume scope: a consume-only
+key may not send metadata, and is refused.
+
+A failed report never changes the exit status, unless --require-report is
+given: then it exits 2 where the command succeeded (a command that failed
+keeps its own status). A dimension the bucket does not have counts as a
+failed report: buckette-core writes the time in the bucket's history and in
+no balance. A report with no answer, a 5xx or a 429 is sent again with the
+same idempotency key, so the time is never counted twice; after 15 seconds
+in all it is given up. When an answer was lost, the line says that it is not
+known whether the time was recorded.
+
+A command ended by signal N is recorded, and the exit status is 128+N.
+Ctrl-C, SIGINT, SIGQUIT, SIGTERM and SIGHUP reach the command, and
+report-time stays to record the time; killed with SIGKILL, it records
+nothing. On Windows, Ctrl-C ends report-time too, and nothing is recorded. A
+command that cannot be started exits 127 (not found) or 126 (not
+executable), and nothing is recorded.",
 
         "class-floors" => "\
 class-floors — suggested floors for consume classes, from what the closed

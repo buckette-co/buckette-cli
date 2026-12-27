@@ -282,7 +282,7 @@ fn to_amounts(v: Value) -> Result<Amounts, CliError> {
     Ok(out)
 }
 
-fn hostname() -> String {
+pub(super) fn hostname() -> String {
     #[cfg(unix)]
     {
         let mut buf = [0u8; 256];
@@ -480,7 +480,7 @@ pub fn run(s: &Settings) -> Result<i32, CliError> {
     Ok(if !ok && code == 0 { 2 } else { code })
 }
 
-fn exit_code(status: &std::process::ExitStatus) -> i32 {
+pub(super) fn exit_code(status: &std::process::ExitStatus) -> i32 {
     if let Some(c) = status.code() {
         return c;
     }

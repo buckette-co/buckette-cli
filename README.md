@@ -105,6 +105,41 @@ buckette-cli consume --bucket-id <id> --dimension tokens --amount 500 \
 The callback's host must be on the tenant's callback allowlist and covered
 by a verified destination (`help --topic consume`).
 
+### Timing a build
+
+`report-time` runs a command, like `time`, and records the seconds it took on
+a bucket:
+
+```sh
+buckette-cli create --title "CI time" --amounts seconds=0 --unit s \
+  --mode reporting --max none
+buckette-cli report-time --bucket-id <id> --label tests -- make test
+buckette-cli breakdown --bucket-id <id> --key command
+```
+
+It exits with the command's own status. When the time cannot be recorded it
+says so in one line on stderr, and the build goes on (`--require-report`
+makes that a failure). The command's arguments are never sent, only a label:
+`--label`, or the program's name. In GitHub Actions:
+
+```yaml
+- name: Write the buckette key to a file
+  env:
+    BUCKETTE_KEY: ${{ secrets.BUCKETTE_KEY }}
+  run: (umask 077 && printf '%s' "$BUCKETTE_KEY" > "$RUNNER_TEMP/buckette.key")
+- name: Test
+  run: |
+    buckette-cli report-time --base-url https://<host> \
+      --api-key-file "$RUNNER_TEMP/buckette.key" \
+      --bucket-id <id> --label tests -- make test
+```
+
+Give the job a key of its own, limited to that bucket: `buckette-cli delegate
+--name ci --scopes consume --bucket-id <id>`. `help --topic report-time` has
+the rest: what is recorded, retries, limits and signals.
+
+### Listening for events
+
 `listen` drains a notifier channel. With a hosted tenant, the Console's
 Firehose page sets up the channel and shows the `buckette-cli listen
 --channel-id ... --channel-token ... --notifier-url ...` command to run.
@@ -113,7 +148,7 @@ secret (`--admin-secret`), so it is for a notifier you run yourself.
 
 `buckette-cli help` lists every command, and `buckette-cli help --topic
 <name>` explains one (`quickstart`, `config`, `config-file`, `mcp`,
-`reservations`, `pace`, `errors`, ...).
+`reservations`, `pace`, `report-time`, `errors`, ...).
 
 ## Configuration
 
@@ -135,8 +170,9 @@ Environment variables the CLI reads:
 | `BUCKETTE_ALIAS` | The named context to use when `--alias` is not given. `BUDGETZ_ALIAS`, its former name, is read when it is unset. |
 | `HOME` | Where `~/.config/buckette/context.json` is. |
 | `XDG_RUNTIME_DIR` | Where `pace` puts the socket a nested `pace` finds its parent's hold by (the system temporary directory when unset). |
-| `HOSTNAME` | Recorded by `pace` in a hold's metadata when the system call that names the host fails. |
+| `HOSTNAME` | Recorded by `pace` in a hold's metadata, and by `report-time` with the time, when the system call that names the host fails. |
 | `BUCKETTE_PACE_SOCKET`, `BUCKETTE_PACE_TRANSACTION_ID` | Set by an outer `pace`: a `pace` run inside another one nests its hold under the outer one (`help --topic pace`). |
+| `GITHUB_ACTIONS`, `GITLAB_CI`, `CIRCLECI`, `BUILDKITE`, `JENKINS_URL` | Which CI this is, for `report-time`, which then records the run's address (or number) and job from that CI's own variables. |
 
 Environment variables the CLI sets for the commands it runs:
 

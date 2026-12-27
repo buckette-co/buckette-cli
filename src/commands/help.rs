@@ -593,6 +593,8 @@ transaction id as `parent` in its commit metadata. A socket that cannot be
 reached is an error (exit 2), never a hold of its own. --settle release
 neither serves nor nests.
 
+On Windows, only --settle release runs: there is no Unix socket there.
+
 --settle release makes the hold a lease (a heavy-job slot): every hold is
 released when the command exits and nothing is committed, so a slot
 bucket's balance never moves; it takes no --usage-file or --top-up.
@@ -653,9 +655,12 @@ known whether the time was recorded.
 A command ended by signal N is recorded, and the exit status is 128+N.
 Ctrl-C, SIGINT, SIGQUIT, SIGTERM and SIGHUP reach the command, and
 report-time stays to record the time; killed with SIGKILL, it records
-nothing. On Windows, Ctrl-C ends report-time too, and nothing is recorded. A
-command that cannot be started exits 127 (not found) or 126 (not
-executable), and nothing is recorded.",
+nothing. On Windows, Ctrl-C and Ctrl-Break do the same. On macOS, a SIGINT
+or SIGQUIT sent by a process to report-time alone, while it runs in a
+terminal's foreground, is taken as typed there and not passed on (SIGTERM
+is). A command that cannot be started exits 127 (not found) or 126 (not
+executable), and nothing is recorded. On Windows, name a script with its
+extension: `-- npm.cmd test`, not `-- npm test`.",
 
         "class-floors" => "\
 class-floors — suggested floors for consume classes, from what the closed

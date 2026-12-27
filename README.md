@@ -134,6 +134,9 @@ makes that a failure). The command's arguments are never sent, only a label:
       --bucket-id <id> --label tests -- make test
 ```
 
+On a Windows runner, add `shell: bash` to both steps: they are written for a
+Unix shell, and the default there is PowerShell.
+
 Give the job a key of its own, limited to that bucket: `buckette-cli delegate
 --name ci --scopes consume --bucket-id <id>`. `help --topic report-time` has
 the rest: what is recorded, retries, limits and signals.
@@ -170,7 +173,7 @@ Environment variables the CLI reads:
 | `BUCKETTE_ALIAS` | The named context to use when `--alias` is not given. `BUDGETZ_ALIAS`, its former name, is read when it is unset. |
 | `HOME` | Where `~/.config/buckette/context.json` is. |
 | `XDG_RUNTIME_DIR` | Where `pace` puts the socket a nested `pace` finds its parent's hold by (the system temporary directory when unset). |
-| `HOSTNAME` | Recorded by `pace` in a hold's metadata, and by `report-time` with the time, when the system call that names the host fails. |
+| `HOSTNAME` | Recorded by `pace` in a hold's metadata, and by `report-time` with the time, when the system call that names the host fails. On Windows, `COMPUTERNAME` is recorded instead. |
 | `BUCKETTE_PACE_SOCKET`, `BUCKETTE_PACE_TRANSACTION_ID` | Set by an outer `pace`: a `pace` run inside another one nests its hold under the outer one (`help --topic pace`). |
 | `GITHUB_ACTIONS`, `GITLAB_CI`, `CIRCLECI`, `BUILDKITE`, `JENKINS_URL` | Which CI this is, for `report-time`, which then records the run's address (or number) and job from that CI's own variables. |
 

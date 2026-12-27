@@ -297,7 +297,8 @@ pub(super) fn hostname() -> String {
             }
         }
     }
-    std::env::var("HOSTNAME").unwrap_or_else(|_| "unknown-host".into())
+    let name = if cfg!(windows) { "COMPUTERNAME" } else { "HOSTNAME" };
+    std::env::var(name).unwrap_or_else(|_| "unknown-host".into())
 }
 
 fn say(msg: &str) {
@@ -1550,6 +1551,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(unix), ignore = "this pace needs a Unix socket")]
     fn a_refused_start_runs_nothing_and_exits_75() {
         let refused = json!({"tag": "ReserveShortfall", "roShortfall": {"usd": 1}, "roAvailable": {"usd": 1},
             "roProtection": {"cpClass": "batch", "cpProtected": true}});
@@ -1574,6 +1576,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(unix), ignore = "this pace needs a Unix socket")]
     fn a_run_reserves_exports_the_hold_and_commits_the_actuals() {
         let rid = "0000000a-0000-000b-0000-000c0000000d";
         let ok = json!({"tag": "ReserveSuccess", "rsCommitToken": null, "rsReservation": {
@@ -1677,6 +1680,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(unix), ignore = "this pace needs a Unix socket")]
     fn a_top_up_grows_the_hold_and_one_commit_settles_it() {
         let (core, seen) = scripted_core(vec![
             (200, reserved(json!({"usd": 2}))),
@@ -1697,6 +1701,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(unix), ignore = "this pace needs a Unix socket")]
     fn an_older_core_gets_a_second_hold_and_a_consume_past_the_holds() {
         let rid2 = "0000000e-0000-000b-0000-000c0000000d";
         let second = json!({"tag": "ReserveSuccess", "rsCommitToken": null, "rsReservation": {
@@ -1764,6 +1769,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(unix), ignore = "this pace needs a Unix socket")]
     fn a_core_with_overrun_settles_in_one_commit() {
         let overrun = r#"{"tag": "ConsumeSuccess", "coConsumed": {"usd": 35}, "coRemaining": {"usd": 5}, "coOverage": null, "coOverrun": {"usd": 20}}"#;
         let (core, seen) = scripted_core(vec![(200, reserved(json!({"usd": 30}))), (200, overrun.into())]);
@@ -1779,6 +1785,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(unix), ignore = "this pace needs a Unix socket")]
     fn past_the_overrun_limit_commits_once_more_with_less_and_consumes_nothing() {
         let refused = r#"{"errCode":"insufficient_resources","errMessage":"Insufficient resources","errDetails":{"usd":5}}"#;
         let bucket = json!({"bucketResources": {"usd": {"raCurrent": 40, "raReserved": 30, "raMode": "MeteredOverage", "raOverageLimit": 20, "raOverrunLimit": 20}}});
@@ -1802,6 +1809,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(unix), ignore = "this pace needs a Unix socket")]
     fn a_409_on_a_dimension_without_overrun_settles_the_old_way() {
         let refused = r#"{"errCode":"insufficient_resources","errMessage":"Insufficient resources","errDetails":{"usd":25}}"#;
         let bucket = json!({"bucketResources": {"usd": {"raCurrent": 40, "raReserved": 30, "raMode": "MeteredOverage", "raOverageLimit": 20}}});
@@ -1858,6 +1866,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(unix), ignore = "this pace needs a Unix socket")]
     fn a_nested_run_draws_on_its_parent_and_the_parent_settles_the_tree() {
         let (core, seen) = scripted_core(vec![
             (200, reserved(json!({"usd": 2}))),
@@ -1898,6 +1907,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(unix), ignore = "this pace needs a Unix socket")]
     fn a_nested_run_in_another_class_is_refused_and_a_refused_grow_is_exit_75() {
         let refused = json!({"tag": "ReserveShortfall", "roShortfall": {"usd": 1}, "roAvailable": {"usd": 0}});
         let (core, seen) = scripted_core(vec![

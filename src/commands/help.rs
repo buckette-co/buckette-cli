@@ -593,6 +593,8 @@ transaction id as `parent` in its commit metadata. A socket that cannot be
 reached is an error (exit 2), never a hold of its own. --settle release
 neither serves nor nests.
 
+On Windows, only --settle release runs: there is no Unix socket there.
+
 --settle release makes the hold a lease (a heavy-job slot): every hold is
 released when the command exits and nothing is committed, so a slot
 bucket's balance never moves; it takes no --usage-file or --top-up.

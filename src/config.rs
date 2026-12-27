@@ -353,23 +353,23 @@ fn sibling_path(path: &PathBuf, suffix: &str) -> PathBuf {
 /// to: `save_notifier_channel`/`pin_bucket_id`/`init`/`use`/`remove` each
 /// read-modified-wrote the *whole* file with nothing serializing them).
 ///
-/// Unix only (`flock`, via `libc`, on the lock file's fd — held for as long
-/// as `file` stays open, released on drop or process exit even on a crash
-/// mid-`f`). On non-unix targets this is a no-op: `f` just runs, same as
-/// before this existed, rather than failing to build.
+/// `flock`, via `libc`, on the lock file's fd on unix, and the standard
+/// library's file lock elsewhere (Rust 1.89): held for as long as
+/// `lock_file` stays open, released on drop or process exit even on a crash
+/// mid-`f`.
 pub(crate) fn with_lock<T>(path: &PathBuf, f: impl FnOnce() -> Result<T, CliError>) -> Result<T, CliError> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| CliError::Usage(format!("creating {parent:?}: {e}")))?;
+    }
+    let lock_path = sibling_path(path, ".lock");
+    let lock_file = std::fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .open(&lock_path)
+        .map_err(|e| CliError::Usage(format!("opening lock file {lock_path:?}: {e}")))?;
     #[cfg(unix)]
     {
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)
-                .map_err(|e| CliError::Usage(format!("creating {parent:?}: {e}")))?;
-        }
-        let lock_path = sibling_path(path, ".lock");
-        let lock_file = std::fs::OpenOptions::new()
-            .create(true)
-            .write(true)
-            .open(&lock_path)
-            .map_err(|e| CliError::Usage(format!("opening lock file {lock_path:?}: {e}")))?;
         use std::os::unix::io::AsRawFd;
         let fd = lock_file.as_raw_fd();
         // SAFETY: fd is a valid, open file descriptor owned by `lock_file`
@@ -389,7 +389,10 @@ pub(crate) fn with_lock<T>(path: &PathBuf, f: impl FnOnce() -> Result<T, CliErro
     }
     #[cfg(not(unix))]
     {
-        f()
+        lock_file.lock().map_err(|e| CliError::Usage(format!("locking {lock_path:?}: {e}")))?;
+        let result = f();
+        drop(lock_file);
+        result
     }
 }
 

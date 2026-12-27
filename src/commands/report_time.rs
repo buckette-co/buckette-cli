@@ -338,7 +338,7 @@ fn outcome_of(outcome: &Value, dimension: &str) -> Result<(), String> {
 /// and SIGHUP go on to the command. So do SIGINT and SIGQUIT sent by a
 /// process; typed at a terminal (Ctrl-C, Ctrl-\), they have reached the
 /// command already, and a second one makes many programs give up their
-/// clean-up. A signal that was ignored on entry (`nohup`) is left ignored,
+/// clean-up. Only Linux says which of the two it was: see `typed`. A signal that was ignored on entry (`nohup`) is left ignored,
 /// for the command too; the others are caught, not ignored, so that the
 /// command does not inherit an ignored one.
 #[cfg(unix)]
@@ -346,6 +346,9 @@ mod signals {
     use std::sync::atomic::{AtomicI32, Ordering};
 
     static CHILD: AtomicI32 = AtomicI32::new(0);
+    /// The terminal this process belongs to, open for `typed` (-1: none).
+    #[cfg(not(target_os = "linux"))]
+    static TERMINAL: AtomicI32 = AtomicI32::new(-1);
     /// One that came before the command had a pid to send it to.
     static EARLY: AtomicI32 = AtomicI32::new(0);
 
@@ -371,12 +374,26 @@ mod signals {
         info.si_code == libc::SI_KERNEL
     }
 
+    /// macOS names as the sender of a typed one the process that holds the
+    /// other end of the terminal, just as it names a `kill`. So one that
+    /// comes while this process is in the terminal's foreground is taken as
+    /// typed: a `kill -INT` of report-time alone is then not passed on, and
+    /// a SIGTERM still is.
     #[cfg(not(target_os = "linux"))]
-    unsafe fn typed(info: &libc::siginfo_t) -> bool {
-        info.si_pid() == 0
+    unsafe fn typed(_: &libc::siginfo_t) -> bool {
+        let fd = TERMINAL.load(Ordering::SeqCst);
+        // SAFETY: both calls are async-signal-safe.
+        fd >= 0 && unsafe { libc::tcgetpgrp(fd) == libc::getpgrp() }
     }
 
     pub fn catch() {
+        #[cfg(not(target_os = "linux"))]
+        {
+            // SAFETY: a valid C string. The descriptor stays open for the
+            // life of the process, and the command does not get it.
+            let fd = unsafe { libc::open(c"/dev/tty".as_ptr(), libc::O_RDONLY | libc::O_NOCTTY | libc::O_CLOEXEC) };
+            TERMINAL.store(fd, Ordering::SeqCst);
+        }
         for sig in [libc::SIGINT, libc::SIGQUIT, libc::SIGTERM, libc::SIGHUP] {
             // SAFETY: both structures are valid, and the handler only
             // touches atomics and calls kill.

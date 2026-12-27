@@ -6,7 +6,10 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::os::unix::process::CommandExt;
 use std::process::{Command, Output, Stdio};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -141,7 +144,9 @@ fn a_signal_sent_to_it_reaches_the_command_and_the_time_is_recorded() {
     for (sig, name) in [(libc::SIGTERM, "TERM"), (libc::SIGINT, "INT"), (libc::SIGHUP, "HUP")] {
         let (url, books) = stand_in(vec![Step::Record]);
         let script = format!("trap 'echo got {name}; exit 9' {name}; echo ready; while :; do sleep 0.05; done");
-        let mut child = cli(&url, &[], &["sh", "-c", &script]).spawn().unwrap();
+        // In a group of its own, so in no terminal's foreground: macOS would
+        // take the signal as typed there.
+        let mut child = cli(&url, &[], &["sh", "-c", &script]).process_group(0).spawn().unwrap();
         let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
         assert_eq!(lines.next().unwrap().unwrap(), "ready");
         // SAFETY: a plain kill of a child this test started.
@@ -150,6 +155,80 @@ fn a_signal_sent_to_it_reaches_the_command_and_the_time_is_recorded() {
         assert_eq!(child.wait().unwrap().code(), Some(9), "{name}");
         assert_eq!(books.lock().unwrap().recorded.len(), 1, "{name}");
     }
+}
+
+static INTERRUPTS: AtomicU32 = AtomicU32::new(0);
+
+extern "C" fn count(_: libc::c_int) {
+    INTERRUPTS.fetch_add(1, Ordering::SeqCst);
+}
+
+/// The command of the test below: says how many interrupts it got, a second
+/// after the first, and exits 9.
+#[test]
+#[ignore = "a part of the Ctrl-C test"]
+fn counts_interrupts() {
+    // SAFETY: the handler only touches an atomic.
+    unsafe { libc::signal(libc::SIGINT, count as extern "C" fn(libc::c_int) as libc::sighandler_t) };
+    println!("ready");
+    for _ in 0..600 {
+        std::thread::sleep(Duration::from_millis(50));
+        if INTERRUPTS.load(Ordering::SeqCst) > 0 {
+            let first = Instant::now();
+            while first.elapsed() < Duration::from_secs(1) {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            println!("got {}", INTERRUPTS.load(Ordering::SeqCst));
+            std::process::exit(9);
+        }
+    }
+}
+
+/// The terminal sends a Ctrl-C to the command too: report-time must not send
+/// it a second one.
+#[test]
+fn a_ctrl_c_typed_at_a_terminal_reaches_the_command_once() {
+    let (mut master, mut slave) = (0, 0);
+    // SAFETY: both pointers are valid, and the null ones are optional.
+    let made = unsafe {
+        libc::openpty(&mut master, &mut slave, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut())
+    };
+    assert_eq!(made, 0);
+    // SAFETY: openpty gave both to this function.
+    let (master, slave) = unsafe { (OwnedFd::from_raw_fd(master), OwnedFd::from_raw_fd(slave)) };
+
+    let (url, books) = stand_in(vec![Step::Record]);
+    // Not a shell, whose trap runs once for two that come close together.
+    let me = std::env::current_exe().unwrap();
+    let count = [me.to_str().unwrap(), "--exact", "counts_interrupts", "--ignored", "--nocapture"];
+    let mut command = cli(&url, &[], &count);
+    command.stdin(Stdio::from(slave));
+    // SAFETY: setsid and ioctl are async-signal-safe. The terminal on stdin
+    // becomes the one of a new session, with this child in its foreground.
+    unsafe {
+        command.pre_exec(|| {
+            if libc::setsid() < 0 || libc::ioctl(0, libc::TIOCSCTTY as _, 0) < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    let mut child = command.spawn().unwrap();
+    drop(command);
+    // Read what the terminal shows (`^C`): on macOS a program does not end
+    // while its terminal has output that nobody has read.
+    let mut shown = std::fs::File::from(master.try_clone().unwrap());
+    std::thread::spawn(move || while shown.read(&mut [0; 64]).is_ok_and(|n| n > 0) {});
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines().map(Result::unwrap);
+    assert!(lines.any(|l| l.ends_with("ready")));
+    for _ in 0..3 {
+        // SAFETY: one byte from a valid buffer.
+        assert_eq!(unsafe { libc::write(master.as_raw_fd(), b"\x03".as_ptr().cast(), 1) }, 1);
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert_eq!(lines.collect::<Vec<_>>(), ["got 3"]);
+    assert_eq!(child.wait().unwrap().code(), Some(9));
+    assert_eq!(books.lock().unwrap().recorded.len(), 1);
 }
 
 #[test]

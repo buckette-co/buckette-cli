@@ -653,7 +653,10 @@ known whether the time was recorded.
 A command ended by signal N is recorded, and the exit status is 128+N.
 Ctrl-C, SIGINT, SIGQUIT, SIGTERM and SIGHUP reach the command, and
 report-time stays to record the time; killed with SIGKILL, it records
-nothing. On Windows, Ctrl-C ends report-time too, and nothing is recorded. A
+nothing. On macOS, a SIGINT or SIGQUIT sent by a process to report-time
+alone, while it runs in a terminal's foreground, is taken as typed there and
+not passed on (SIGTERM is). On Windows, Ctrl-C ends report-time too, and
+nothing is recorded. A
 command that cannot be started exits 127 (not found) or 126 (not
 executable), and nothing is recorded.",
 

@@ -14,8 +14,8 @@ pub fn value<'a>(args: &'a HashMap<String, String>, key: &str) -> Option<&'a str
 /// follows (`--roots-only yes`, `--json false`), so the older spelling with
 /// a value keeps working; a switch is bare when it is the last token or the
 /// next token is another flag. Every other flag needs its value.
-pub const SWITCHES: [&str; 9] =
-    ["roots-only", "json", "sse", "acquire", "force", "clear", "fork", "listen", "require-report"];
+pub const SWITCHES: [&str; 11] =
+    ["roots-only", "json", "sse", "acquire", "force", "clear", "fork", "listen", "require-report", "clear-name", "all-events"];
 
 /// Whether a switch is on: given bare, or with any value but an empty one
 /// or `false`/`no`/`0`/`off`. An empty value is "not provided" (see `value`).

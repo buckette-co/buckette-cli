@@ -284,15 +284,7 @@ fn poll_forever(
 /// HTTP error, since a hand-rolled SSE parse has no framework to tell the
 /// two apart the way the poll loop's per-request status code does.
 ///
-/// The server (`Notifier.API.Handlers.sseHandler`) emits standard
-/// `text/event-stream` frames: a blank line ends one event, `data: <json>`
-/// lines carry its payload (one JSON value per event, never split across
-/// multiple `data:` lines in practice, but joined with `\n` here in case
-/// that ever changes), and a periodic unnamed-data `event: keepalive`
-/// frame keeps intermediary proxies from timing out an idle connection —
-/// recognized here simply by having no `data:` lines to flush, not by
-/// parsing the `event:` line, since nothing else this CLI does with SSE
-/// needs to tell event *types* apart.
+/// The frames are read by `read_sse`.
 fn stream_sse_forever(
     resolved: &config::ResolvedNotifier,
     on_event: impl Fn(Value) + Send + 'static,
@@ -306,33 +298,8 @@ fn stream_sse_forever(
     loop {
         match ureq::get(&sse_url).set("Authorization", &auth).call() {
             Ok(resp) => {
-                let reader = std::io::BufReader::new(resp.into_reader());
-                let mut data_lines: Vec<String> = Vec::new();
-                for line in reader.lines() {
-                    let line = match line {
-                        Ok(l) => l,
-                        Err(e) => {
-                            eprintln!("warning: sse stream read failed: {e} (reconnecting)");
-                            break;
-                        }
-                    };
-                    if line.is_empty() {
-                        if !data_lines.is_empty() {
-                            let raw = data_lines.join("\n");
-                            data_lines.clear();
-                            match serde_json::from_str::<Value>(&raw) {
-                                Ok(event) => on_event(event),
-                                Err(e) => {
-                                    eprintln!("warning: sse event body was not valid JSON: {e} (data: {raw})")
-                                }
-                            }
-                        }
-                        continue;
-                    }
-                    if let Some(rest) = line.strip_prefix("data:") {
-                        data_lines.push(rest.strip_prefix(' ').unwrap_or(rest).to_string());
-                    }
-                    // event:/id:/comment lines: ignored, see doc comment above.
+                if let Err(e) = read_sse(std::io::BufReader::new(resp.into_reader()), &on_event) {
+                    eprintln!("warning: sse stream read failed: {e} (reconnecting)");
                 }
                 eprintln!("warning: sse stream closed (reconnecting in 1s)");
                 std::thread::sleep(Duration::from_secs(1));
@@ -357,9 +324,85 @@ fn stream_sse_forever(
     }
 }
 
+/// The `event:` name of the frame the notifier sends on connection and then
+/// whenever 15 s pass with nothing to deliver. It has a body (`{}`), because
+/// a browser drops a frame without one, so only its name tells it from an
+/// event.
+const KEEPALIVE: &str = "keepalive";
+
+/// Reads one connection's `text/event-stream` to its end, invoking
+/// `on_event` once per delivered event. A blank line ends a frame, whose
+/// fields come in any order; a frame the connection's end cuts short is
+/// dropped. `data:` lines carry the payload (one JSON value, joined with
+/// `\n` if it is ever split over several). A `KEEPALIVE` frame is not an
+/// event; a frame with any other name, or none, is.
+fn read_sse(reader: impl BufRead, on_event: impl Fn(Value)) -> std::io::Result<()> {
+    let mut name = String::new();
+    let mut data_lines: Vec<String> = Vec::new();
+    for line in reader.lines() {
+        let line = line?; // without its LF or CRLF
+        if line.is_empty() {
+            let raw = std::mem::take(&mut data_lines);
+            if std::mem::take(&mut name) == KEEPALIVE || raw.is_empty() {
+                continue;
+            }
+            let raw = raw.join("\n");
+            match serde_json::from_str::<Value>(&raw) {
+                Ok(event) => on_event(event),
+                Err(e) => eprintln!("warning: sse event body was not valid JSON: {e} (data: {raw})"),
+            }
+            continue;
+        }
+        let (field, value) = line.split_once(':').unwrap_or((&line, ""));
+        let value = value.strip_prefix(' ').unwrap_or(value);
+        match field {
+            "event" => name = value.to_string(),
+            "data" => data_lines.push(value.to_string()),
+            _ => {} // id:, retry:, and comments (an empty field name)
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The events `read_sse` finds in `stream`, read `size` bytes at a time.
+    fn events(stream: &str, size: usize) -> Vec<Value> {
+        let got = std::cell::RefCell::new(Vec::new());
+        let reader = std::io::BufReader::with_capacity(size, stream.as_bytes());
+        read_sse(reader, |event| got.borrow_mut().push(event)).unwrap();
+        got.into_inner()
+    }
+
+    #[test]
+    fn a_keepalive_is_told_by_its_name_however_the_frame_is_written() {
+        for keepalive in [
+            "event:keepalive\ndata:{}\n\n", // as the notifier writes it
+            "event: keepalive\ndata: {}\n\n",
+            "data:{}\nevent:keepalive\n\n",
+            "event:keepalive\n\n",
+        ] {
+            let stream = format!("{keepalive}data:{{\"n\":1}}\n\n:\n{keepalive}data: {{}}\n\n{keepalive}");
+            for stream in [stream.replace('\n', "\r\n"), stream] {
+                for size in [1, 7, 8192] {
+                    assert_eq!(events(&stream, size), [json!({"n": 1}), json!({})], "{stream:?} by {size}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_frame_with_another_name_is_an_event() {
+        let stream = "event:message\ndata:{\"n\":1}\n\nevent:keepalive2\ndata:{\"n\":\ndata:2}\n\n";
+        assert_eq!(events(stream, 8192), [json!({"n": 1}), json!({"n": 2})]);
+    }
+
+    #[test]
+    fn a_frame_cut_by_the_end_of_the_stream_is_dropped() {
+        assert_eq!(events("data:{\"n\":1}\n\ndata:{\"n\":2}\n", 8192), [json!({"n": 1})]);
+    }
 
     /// Runs `script` through `run_exec` with a scratch file's path in `$OUT`
     /// position (appended to the command), and returns what it wrote there.

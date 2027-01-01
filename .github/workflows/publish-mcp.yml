@@ -1,0 +1,73 @@
+# Lists a released version in the MCP registry
+# (https://registry.modelcontextprotocol.io), from server.json.
+#
+# The registry reads the README of the crate on crates.io, so the version has
+# to be published there first. If it was not, the publish job fails after
+# waiting four minutes; once the crate is out, run the workflow again on the
+# same tag:
+#
+#     gh workflow run publish-mcp.yml --ref v<version>
+#
+# Running it twice is harmless: a version listed with the same content is
+# left as it is. A listed version can't be changed, only hidden
+# (`mcp-publisher status`).
+name: Publish to the MCP registry
+
+on:
+  pull_request:
+  push:
+    tags:
+      # Releases only: a prerelease (v1.2.3-rc.1) does not match.
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: server.json has Cargo.toml's version, and the tag's
+        run: |
+          crate=$(cargo metadata --no-deps --format-version 1 | jq -er '.packages[0].version')
+          echo "Cargo.toml: $crate"
+          jq -e --arg v "$crate" '.version == $v and ([.packages[].version] == [$v])' server.json > /dev/null \
+            || { echo "::error::server.json does not have version $crate in both places"; exit 1; }
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$crate" ]; then
+            echo "::error::the tag is $GITHUB_REF_NAME and Cargo.toml says $crate"; exit 1
+          fi
+
+  publish:
+    needs: check
+    if: github.ref_type == 'tag' && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      # Signs in to the registry as this repository's organization, which is
+      # what gives the name io.github.buckette-co/*. No secret is stored.
+      id-token: write
+    env:
+      # To upgrade, change both: the checksum is in the release's
+      # registry_<version>_checksums.txt.
+      MCP_PUBLISHER_VERSION: v1.8.65
+      MCP_PUBLISHER_SHA256: 6c243e09dbc35d5d217dd93fd11e39f3ec9aacbcbe2f32a1a436017720e4e12f
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Install mcp-publisher
+        run: |
+          curl --proto '=https' --tlsv1.2 -LsSf -o "$RUNNER_TEMP/mcp-publisher.tar.gz" \
+            "https://github.com/modelcontextprotocol/registry/releases/download/$MCP_PUBLISHER_VERSION/mcp-publisher_linux_amd64.tar.gz"
+          echo "$MCP_PUBLISHER_SHA256  $RUNNER_TEMP/mcp-publisher.tar.gz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/mcp-publisher.tar.gz" -C "$RUNNER_TEMP" mcp-publisher
+          "$RUNNER_TEMP/mcp-publisher" validate --offline
+      - name: Sign in to the registry
+        run: '"$RUNNER_TEMP/mcp-publisher" login github-oidc'
+      - name: Publish server.json
+        run: '"$RUNNER_TEMP/mcp-publisher" publish --skip-existing'

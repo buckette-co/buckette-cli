@@ -62,6 +62,12 @@ a stale one):
 cargo about generate --locked about.hbs -o THIRD-PARTY-LICENSES
 ```
 
+A new version is written in `Cargo.toml` and twice in `server.json`, the
+entry in the MCP registry; `cargo test` fails when they differ. Publish to
+crates.io before pushing the tag: the tag also runs
+`.github/workflows/publish-mcp.yml`, which lists the version in the registry,
+and the registry reads the README of the published crate.
+
 Run the tests with `cargo test`. They need no network and no running
 buckette-core: the ones that make HTTP calls start a fake server on
 `127.0.0.1`.
@@ -104,6 +110,45 @@ buckette-cli consume --bucket-id <id> --dimension tokens --amount 500 \
 
 The callback's host must be on the tenant's callback allowlist and covered
 by a verified destination (`help --topic consume`).
+
+### As an MCP server
+
+`buckette-cli mcp` gives an agent the commands as tools, over stdio. Install
+the binary (above, or `cargo install buckette-cli --locked` with a Rust
+toolchain), then write the key and the host once, in a terminal, so that the
+agent never sees the key:
+
+```sh
+buckette-cli config init --api-key bk_xxxxxxxx --base-url https://<host>
+buckette-cli config check
+```
+
+Then tell your MCP client to start it. For Claude Code:
+
+```sh
+claude mcp add buckette -- buckette-cli mcp
+```
+
+For a client configured by a JSON file:
+
+```json
+{
+  "mcpServers": {
+    "buckette": { "command": "buckette-cli", "args": ["mcp"] }
+  }
+}
+```
+
+Ask the agent for the `status` of a bucket by its id to see that it works.
+If the client does not find the command, give its full path
+(`~/.cargo/bin/buckette-cli`, written out). Where `HOME` is not set, as on
+Windows, name the config file instead: `--path <file>` on `config init` and
+`config check`, and `"args": ["mcp", "--path", "<file>"]`. Give an agent a
+key of its own, limited to one bucket: `buckette-cli help --topic delegate`.
+
+In the [MCP registry](https://registry.modelcontextprotocol.io) the server is
+
+mcp-name: io.github.buckette-co/buckette-cli
 
 ### Timing a build
 

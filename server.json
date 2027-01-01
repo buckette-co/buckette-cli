@@ -1,0 +1,35 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.buckette-co/buckette-cli",
+  "title": "buckette",
+  "description": "Give an agent a budget: read balances, hold, consume and split tokens, euros or requests.",
+  "version": "0.2.0",
+  "websiteUrl": "https://github.com/buckette-co/buckette-cli#as-an-mcp-server",
+  "repository": {
+    "url": "https://github.com/buckette-co/buckette-cli",
+    "source": "github"
+  },
+  "packages": [
+    {
+      "registryType": "cargo",
+      "identifier": "buckette-cli",
+      "version": "0.2.0",
+      "transport": {
+        "type": "stdio"
+      },
+      "packageArguments": [
+        {
+          "type": "positional",
+          "value": "mcp",
+          "description": "Serve MCP over stdio. Before the first start, run once in a terminal: buckette-cli config init --api-key <key> --base-url https://<host>. The key stays in that file."
+        }
+      ],
+      "environmentVariables": [
+        {
+          "name": "BUCKETTE_ALIAS",
+          "description": "Optional, not a secret: which named context of the config file to use. Without it, the file's current one. The API key is never read from the environment."
+        }
+      ]
+    }
+  ]
+}

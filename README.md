@@ -203,8 +203,3 @@ An API key is never read from the environment and never printed.
 ## Licence
 
 Apache License 2.0: see [LICENSE](LICENSE) and [NOTICE](NOTICE).
-requests are welcome here; run `cargo test` before opening one.
-
-## Licence
-
-Apache License 2.0: see [LICENSE](LICENSE) and [NOTICE](NOTICE).

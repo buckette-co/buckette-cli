@@ -3,7 +3,7 @@
   "name": "io.github.buckette-co/buckette-cli",
   "title": "buckette",
   "description": "Give an agent a budget: read balances, hold, consume and split tokens, euros or requests.",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "websiteUrl": "https://github.com/buckette-co/buckette-cli#as-an-mcp-server",
   "repository": {
     "url": "https://github.com/buckette-co/buckette-cli",
@@ -13,7 +13,7 @@
     {
       "registryType": "cargo",
       "identifier": "buckette-cli",
-      "version": "0.2.0",
+      "version": "0.3.0",
       "transport": {
         "type": "stdio"
       },

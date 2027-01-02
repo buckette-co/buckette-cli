@@ -157,7 +157,7 @@ fn instructions() -> String {
          check and eta before starting), hold across several buckets and settle for what was used \
          (claim-reservation), split a child bucket, delegate a key scoped to it, replenishment \
          (replenish credits a bucket now, adding to its balance by default), thresholds, automatic top-ups (topup) and the projected-depletion warning \
-         (depletion-warning), the pacing curve of a bucket's period (pacing-curve), auctions and bids (auction, bid). Each tool takes the arguments of the command of the same name; call \
+         (depletion-warning), the pacing curve of a bucket's period (pacing-curve), the tenant's webhooks (webhooks), auctions and bids (auction, bid). Each tool takes the arguments of the command of the same name; call \
          the `help` tool with topic `quickstart` first. The server needs an API key and a base \
          URL, which it reads from its config file (`help` topic `config-file`), written by \
          `buckette-cli config init` outside this session. {}. Once you have the host, \
@@ -300,6 +300,25 @@ mod tests {
         assert_eq!(serde_json::from_str::<Value>(&body).unwrap(), json!({"margin_share": 0.25, "window_seconds": 900}));
         assert_eq!(r["isError"], false);
         assert!(r["content"][0]["text"].as_str().unwrap().contains("0.25 of the period ending at the next refill"), "{r}");
+    }
+
+    #[test]
+    fn webhooks_is_a_tool_that_reaches_core() {
+        let hook = json!({"whiId": "w1", "whiUrl": "https://hooks.example.com/a", "whiName": null, "whiEvents": [], "whiIsActive": true});
+        let (core, seen) = crate::commands::receipt::tests::fake_core(
+            vec![("PATCH", "/webhooks/w1".to_string(), 200, hook.to_string())],
+            1,
+        );
+        let call = |more: Value| {
+            let mut args = json!({"base-url": core, "api-key": "bk_test"});
+            args.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            call_tool(&json!({"name": "webhooks", "arguments": args}), &HashMap::new(), &Arc::new(Mutex::new(false)))
+        };
+        let r = call(json!({"action": "edit", "webhook-id": "w1", "clear-name": true, "all-events": true})).unwrap();
+        assert_eq!(r["isError"], false);
+        let (_, body) = seen.recv().unwrap();
+        assert_eq!(serde_json::from_str::<Value>(&body).unwrap(), json!({"pwrName": null, "pwrEvents": []}));
+        assert!(call(json!({"action": "create", "url": "https://a", "secret-file": "/etc/hostname"})).is_err());
     }
 
     #[test]
@@ -878,6 +897,23 @@ fn tool_list() -> Value {
             }
         },
         {
+            "name": "webhooks",
+            "description": "The tenant's webhooks (admin scope; GET <host>/help/webhooks). action list (default): id, name, address, state, destination status and events of each. create: needs url, whose host must be on the callback allowlist and which must be a verified destination; events is the whole list of names, omitted means every event about a bucket; a tenant holds a fixed number of webhooks, so ask the person where alerts should go first. edit: changes the name, the events or both of webhook-id and keeps everything else (id, address, secret, metadata, state, delivery log); what is not given stays as it is. The new list counts at once, and a retry still queued for an event taken off it is not sent. A name is never sent to the receiver. Do not edit the webhook of the hosted Slack, Discord and PagerDuty integrations.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "action": { "type": "string", "enum": ["list", "create", "edit"], "description": "Default list" },
+                    "webhook-id": { "type": "string", "description": "edit: the webhook to change" },
+                    "url": { "type": "string", "description": "create: the https address to deliver to" },
+                    "name": { "type": "string", "description": "create, edit: what to call it, at most 200 characters" },
+                    "clear-name": { "type": "boolean", "description": "edit: remove the name" },
+                    "events": { "type": "string", "description": "create, edit: comma-separated event names, the whole list (GET <host>/help/events)" },
+                    "all-events": { "type": "boolean", "description": "create, edit: every event about a bucket, instead of events" },
+                    "format": { "type": "string", "enum": ["text", "json"], "description": "json: buckette-core's answer as is" }
+                }
+            }
+        },
+        {
             "name": "pacing-curve",
             "description": "A bucket's pacing curve (GET <host>/help/pacing-curves): the shape of its replenishment period, how much of the period's allowance should be spent by each instant of it. Linear (an even pace) unless one is set; the Console's pacing views and the projected-depletion warning follow it. It lives in the replenish config, so set needs a schedule (409 no_replenish_config otherwise), and replenish-schedule set leaves it as it is. action get (default; ScopeRead): the curve, normalised (every parameter present), and whether one is set. set (ScopeRefill): PUT the curve; shape linear sets it back. remove (ScopeRefill): back to linear (idempotent). A parameter out of its range, or for a shape that does not take it, is refused before any request.",
             "inputSchema": {
@@ -1300,6 +1336,16 @@ fn call_tool(
         "depletion-warning" => {
             let (client, bucket_id) = budgetz_client(&flags)?;
             let answer = commands::depletion_warning::execute(&client, &flags, bucket_id)?;
+            Ok(text_result(commands::reservations::render(&answer, &flags)?, false))
+        }
+        "webhooks" => {
+            // Not offered in the tool's schema: a model must not be able to
+            // have a file of this machine read and sent.
+            if flags.contains_key("secret-file") {
+                return Err(CliError::Usage("secret-file is not available over MCP; run `buckette-cli webhooks create --secret-file` instead".into()));
+            }
+            let (client, _) = budgetz_client(&flags)?;
+            let answer = commands::webhooks::execute(&client, &flags)?;
             Ok(text_result(commands::reservations::render(&answer, &flags)?, false))
         }
         "pacing-curve" => {

@@ -59,6 +59,7 @@ Commands:
             next refill: get, set, remove
   pacing-curve  the shape of a bucket's period (linear, sigmoid,
             front-loaded, back-loaded): get, set, remove
+  webhooks  the tenant's webhooks: list, create, edit (name and events)
   split     allocate part of a bucket into a new child bucket
   delegate  mint a new (optionally bucket-scoped) API key
   auction   a bucket's auction (by the unit, or the bucket itself): get,
@@ -96,7 +97,7 @@ the API behind this tool.
 Topics (run `help --topic <name>`):
   quickstart, status, tree, list, history, periods, breakdown, claim-value, labels, class-floors, replenishment-dry-run, create, consume, reservations, claim-reservation, pace, report-time, drain, freeze, unfreeze,
   archive, delete, metadata, limits, dimension, replenish, replenish-schedule, threshold, topup,
-  depletion-warning, pacing-curve, split,
+  depletion-warning, pacing-curve, webhooks, split,
   delegate, auctions, pack, attribution, columns, receipts, listen, mcp, describe, run, status-lifecycle, error-handling,
   config, config-file, errors
 ";
@@ -1045,6 +1046,35 @@ here, before any request.
 Every action takes --format json (or --json yes) for buckette-core's
 answer on one line. GET <host>/help/topups is the reference.",
 
+        "webhooks" | "webhook" => "\
+webhooks — the tenant's webhooks: list them, make one, change one.
+
+  buckette-cli webhooks [list]
+  buckette-cli webhooks create --url https://... [--name <text>] \\
+    [--events bucket.depleted,bucket.overage] [--secret-file <path>]
+  buckette-cli webhooks edit <webhook-id> [--name <text> | --clear-name] \\
+    [--events a,b | --all-events]
+
+All three need an admin key. A name is for you and your team: it is shown
+here and in the Console, and is never sent to the receiver.
+
+--events is the whole list, not an addition to it. Without it, create asks
+for every event about a bucket, which is what --all-events says on edit; the
+two events about the tenant itself (tenant.rate_limited and
+tenant.rate_limit_cleared) are sent only to a webhook that names them. GET
+<host>/help/events lists every name. A name buckette-core does not know is
+accepted and never fires.
+
+`edit` (PATCH /webhooks/:id) keeps the id, address, secret, metadata, state
+and delivery log, and leaves alone what no flag names. The new list counts at
+once; a retry still queued for an event taken off it is not sent. To disable,
+enable or delete a webhook, or to test it, use the Console or the API.
+
+create is refused unless the address's host is on the callback allowlist and
+the address is a verified destination (GET <host>/help/webhook-validation).
+--format json prints buckette-core's answer on one line. MCP: the tool
+`webhooks` takes the same arguments, without --secret-file.",
+
         "depletion-warning" | "depletion" => "\
 depletion-warning — be warned when spending runs a bucket out before its next refill.
 
@@ -1680,7 +1710,7 @@ commit, release, refresh, grow, check, eta, drain, list, metadata (get and
 set), limits (get and set), dimension (add), replenish-schedule (set and
 delete), replenish, freeze, unfreeze, archive, delete, threshold (set and delete),
 topup (get, set, remove), depletion-warning (get, set,
-remove), pacing-curve (get, set, remove), split, delegate, auction, bid, history, periods, breakdown,
+remove), pacing-curve (get, set, remove), webhooks (list, create, edit), split, delegate, auction, bid, history, periods, breakdown,
 claim-value, labels, class-floors, replenishment-dry-run, pack, listen, and help -- taking the same arguments (as
 a JSON object) that their command-line flags do — e.g. the consume tool
 takes {\"bucket-id\":..., \"dimension\":..., \"amount\":...}. Reads

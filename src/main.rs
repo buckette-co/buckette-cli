@@ -88,6 +88,16 @@ fn dispatch(argv: Vec<String>) -> Result<(), CliError> {
                     }
                 }
             }
+            // ...and for `webhooks`, a second one reads as --webhook-id:
+            // `webhooks edit <id> --name ...`.
+            if (command == "webhooks" || command == "webhook") && flags.contains_key("action") {
+                if let Some(third) = rest.first() {
+                    if !third.starts_with("--") {
+                        flags.insert("webhook-id".to_string(), third.clone());
+                        rest = &rest[1..];
+                    }
+                }
+            }
             // ...and for `claim-reservation`, a second one reads as
             // --claim-reservation-id: `claim-reservation commit <crId>`.
             if commands::claim_reservations::COMMANDS.contains(&command) && flags.contains_key("action") {
@@ -119,7 +129,7 @@ pub fn version() -> String {
 
 fn run_command(flags: HashMap<String, String>) -> Result<(), CliError> {
     let command = args::value(&flags, "command")
-        .ok_or_else(|| CliError::Usage("missing --command (one of: status, tree, list, history, periods, breakdown, claim-value, labels, class-floors, replenishment-dry-run, create, consume, reserve, reservations, commit, release, refresh, grow, check, eta, claim-reservation, drain, freeze, unfreeze, archive, delete, metadata, limits, dimension, replenish, replenish-schedule, threshold, topup, depletion-warning, pacing-curve, split, delegate, auction, bid, pack, attribution, columns, verify-receipt, config, listen, help)".into()))?
+        .ok_or_else(|| CliError::Usage("missing --command (one of: status, tree, list, history, periods, breakdown, claim-value, labels, class-floors, replenishment-dry-run, create, consume, reserve, reservations, commit, release, refresh, grow, check, eta, claim-reservation, drain, freeze, unfreeze, archive, delete, metadata, limits, dimension, replenish, replenish-schedule, threshold, topup, depletion-warning, pacing-curve, webhooks, split, delegate, auction, bid, pack, attribution, columns, verify-receipt, config, listen, help)".into()))?
         .to_string();
 
     match command.as_str() {
@@ -170,6 +180,7 @@ fn run_command(flags: HashMap<String, String>) -> Result<(), CliError> {
         "topup" => commands::topup::run(&client, &flags, resolved.bucket_id),
         "depletion-warning" => commands::depletion_warning::run(&client, &flags, resolved.bucket_id),
         "pacing-curve" => commands::pacing_curve::run(&client, &flags, resolved.bucket_id),
+        "webhooks" | "webhook" => commands::webhooks::run(&client, &flags),
         "split" => commands::split::run(&client, &flags, resolved.bucket_id),
         "delegate" => commands::delegate::run(&client, &flags, resolved.bucket_id),
         "pack" => commands::pack::run(&client, &flags),
@@ -179,7 +190,7 @@ fn run_command(flags: HashMap<String, String>) -> Result<(), CliError> {
             commands::reservations::run(c, &client, &flags, resolved.bucket_id)
         }
         other => Err(CliError::Usage(format!(
-            "unknown command '{other}' (one of: status, tree, list, history, periods, breakdown, claim-value, labels, class-floors, replenishment-dry-run, create, consume, reserve, reservations, commit, release, refresh, grow, check, eta, claim-reservation, drain, freeze, unfreeze, archive, delete, metadata, limits, dimension, replenish, replenish-schedule, threshold, topup, depletion-warning, pacing-curve, split, delegate, auction, bid, pack, attribution, columns, verify-receipt, config, listen, help)"
+            "unknown command '{other}' (one of: status, tree, list, history, periods, breakdown, claim-value, labels, class-floors, replenishment-dry-run, create, consume, reserve, reservations, commit, release, refresh, grow, check, eta, claim-reservation, drain, freeze, unfreeze, archive, delete, metadata, limits, dimension, replenish, replenish-schedule, threshold, topup, depletion-warning, pacing-curve, webhooks, split, delegate, auction, bid, pack, attribution, columns, verify-receipt, config, listen, help)"
         ))),
     }
 }

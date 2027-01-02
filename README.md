@@ -55,7 +55,7 @@ Releases are built by [dist](https://github.com/axodotdev/cargo-dist) from
 version, runs `.github/workflows/release.yml`, which builds every target and
 publishes the GitHub release. After a change to `dist-workspace.toml`, run
 `dist generate` and commit the workflow it writes. After a change to
-`Cargo.lock`, regenerate the licence file and commit it (the release refuses
+`Cargo.lock`, or to the version, regenerate the licence file and commit it (the release refuses
 a stale one):
 
 ```sh

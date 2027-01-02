@@ -58,3 +58,16 @@ fn nothing_is_written_that_the_registry_drops() {
     }
     walk(&entry(), "$");
 }
+
+/// Not the registry's: the release's first step compares this file with a
+/// fresh one, and it lists this crate with its version. A tag pushed with the
+/// old version in it builds no Linux binary.
+#[test]
+fn licence_file_has_this_version() {
+    let line = format!("- buckette-cli {} <", env!("CARGO_PKG_VERSION"));
+    let text = include_str!("../THIRD-PARTY-LICENSES");
+    assert!(
+        text.lines().any(|l| l.starts_with(&line)),
+        "THIRD-PARTY-LICENSES is stale: cargo about generate --locked about.hbs -o THIRD-PARTY-LICENSES"
+    );
+}
